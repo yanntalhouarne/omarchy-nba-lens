@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.yanntalhouarne.nba-lens",
   "name": "NBALens",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "Yann Talhouarne",
   "license": "MIT",
   "description": "Follow your favorite NBA teams from the Omarchy bar: official team logos, live scores, upcoming & past games with 1-click YouTube highlights, inline streaming logos, and direct-to-game links for NBA League Pass, Prime Video, Peacock, ESPN, YouTube TV, and more",

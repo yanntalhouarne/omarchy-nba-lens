@@ -146,7 +146,7 @@ def _sanitize_deeplink(raw_url: Any) -> str:
     if not s or len(s) > 420 or _UNSAFE_URL_RE.search(s):
         return ""
     parsed = urllib.parse.urlparse(s)
-    if parsed.scheme != "https":
+    if parsed.scheme != "https" or parsed.username or parsed.password:
         return ""
     host = (parsed.hostname or "").lower()
     if host not in ALLOWED_DEEPLINK_HOSTS:
@@ -294,7 +294,12 @@ def _fetch_https_bytes(
     ssl_ctx: ssl.SSLContext | None = None,
 ) -> tuple[bytes, dict[str, str]]:
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or (parsed.hostname or "").lower() != allowed_host.lower():
+    if (
+        parsed.scheme != "https"
+        or parsed.username
+        or parsed.password
+        or (parsed.hostname or "").lower() != allowed_host.lower()
+    ):
         raise ValueError(f"Refused URL outside fixed HTTPS origin: {url}")
 
     ctx = ssl_ctx if ssl_ctx is not None else ssl.create_default_context()
@@ -302,7 +307,7 @@ def _fetch_https_bytes(
         urllib.request.HTTPSHandler(context=ctx),
         _NoRedirectHandler(),
     )
-    headers = {"User-Agent": "NBALens/1.0 (+https://github.com/yanntalhouarne/omarchy-nba-lens)"}
+    headers = {"User-Agent": "NBALens/1.1 (+https://github.com/yanntalhouarne/omarchy-nba-lens)"}
     if extra_headers:
         headers.update(extra_headers)
     req = urllib.request.Request(url, headers=headers, method="GET")
@@ -445,8 +450,8 @@ def _load_nba_deeplink_index(
     cache_path = os.path.join(_cache_dir(), "nba_index.json")
     if not force:
         try:
-            st = os.stat(cache_path)
-            if (time.time() - st.st_mtime) < NBA_INDEX_CACHE_TTL_SEC:
+            st = os.lstat(cache_path)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and (time.time() - st.st_mtime) < NBA_INDEX_CACHE_TTL_SEC:
                 raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
                 if raw:
                     obj = json.loads(raw.decode("utf-8"))
@@ -500,8 +505,8 @@ def _count_cached_logos() -> tuple[str, int]:
     for code in TEAM_ESPN_IDS:
         p = os.path.join(ldir, f"{code}.png")
         try:
-            st = os.stat(p)
-            if stat.S_ISREG(st.st_mode) and st.st_size > 100:
+            st = os.lstat(p)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_size > 100:
                 ready += 1
         except OSError:
             pass
@@ -528,8 +533,8 @@ def ensure_team_logos(
     for c in unique_codes:
         p = os.path.join(ldir, f"{c}.png")
         try:
-            st = os.stat(p)
-            if stat.S_ISREG(st.st_mode) and st.st_size > 100:
+            st = os.lstat(p)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_size > 100:
                 ready += 1
                 continue
         except OSError:
@@ -748,8 +753,8 @@ def _load_team_schedule_cached(team_code: str, force: bool, base_url: str, *, al
     cache_path = os.path.join(_cache_dir(), f"sched_{tid}.json")
     if not force:
         try:
-            st = os.stat(cache_path)
-            if (time.time() - st.st_mtime) < SCHEDULE_CACHE_TTL_SEC:
+            st = os.lstat(cache_path)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and (time.time() - st.st_mtime) < SCHEDULE_CACHE_TTL_SEC:
                 raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
                 if raw:
                     return json.loads(raw.decode("utf-8"))

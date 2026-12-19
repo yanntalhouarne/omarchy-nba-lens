@@ -24,11 +24,30 @@ Follow your favorite NBA teams directly from the [Omarchy](https://omarchy.org) 
 
 ## Installation
 
-Clone into `~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens` and add `io.github.yanntalhouarne.nba-lens` to your Omarchy bar:
+Install from the Omarchy Plugin Manager, or clone manually into `~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens` and add it to your Omarchy bar:
 
 ```bash
+git clone https://github.com/yanntalhouarne/omarchy-nba-lens ~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens
+omarchy plugin enable io.github.yanntalhouarne.nba-lens
 omarchy bar put io.github.yanntalhouarne.nba-lens --section right
 ```
+
+## Removal
+
+Remove NBALens from your bar, disable the plugin, and optionally delete its local preferences and cached logos:
+
+```bash
+omarchy bar remove io.github.yanntalhouarne.nba-lens
+omarchy plugin disable io.github.yanntalhouarne.nba-lens
+rm -rf ~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens
+rm -rf ~/.config/omarchy/nba-lens ~/.cache/omarchy/nba-lens
+```
+
+## Dependencies
+
+- **Python 3** (standard library only — zero third-party Python packages required)
+- **`xdg-open`** (standard on Omarchy; opens verified streaming and highlight links in your default browser)
+- **`notify-send`** (optional; used only if `desktopNotifications` is enabled)
 
 ## Configuration
 
@@ -38,3 +57,7 @@ omarchy bar put io.github.yanntalhouarne.nba-lens --section right
 | `refreshIntervalSec` | `60` | Poll interval in seconds (`30`–`900`). |
 | `spoilerFree` | `false` | Hide live & final scores until clicked to reveal. |
 | `desktopNotifications` | `false` | Send a desktop notification when a followed team tips off live. |
+
+## License
+
+MIT — see [LICENSE](LICENSE).
