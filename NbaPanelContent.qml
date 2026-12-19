@@ -15,7 +15,7 @@ Item {
 
   required property var strings
   property bool open: false
-  property string activeTab: "games" // "games" | "results" | "league"
+  property string activeTab: "games" // "games" | "results" | "league" | "standings"
   property bool setupOpen: false
   property string barDisplayMode: "icon"
   property bool spoilerFree: false
@@ -37,8 +37,18 @@ Item {
   property string toastText: ""
   property bool toastIsError: false
 
-  // Expanded game ID showing the inline Watch Service Picker.
+  // Expanded game ID showing the inline Watch / Box Score / Team Stats drawer.
   property string expandedGameId: ""
+  property string expandedView: "watch" // "watch" | "players" | "teams"
+  // Cached game stats map keyed by ESPN event ID.
+  property var gameStatsById: ({})
+  property string loadingStatsId: ""
+  property string statsError: ""
+  // Cached standings data (East & West conferences).
+  property var standingsData: null
+  property bool loadingStandings: false
+  property string standingsError: ""
+  property string standingsConf: "East"
   // Per-game score reveal map when spoilerFree is active.
   property var revealedIds: ({})
   // Draft state inside Teams & Services setup drawer.
@@ -53,8 +63,10 @@ Item {
   signal refreshRequested()
   signal saveConfigRequested(var teams, var services)
   signal openWatchRequested(string url, string serviceName)
+  signal gameStatsRequested(string eventId, bool force)
+  signal standingsRequested(bool force)
 
-  implicitWidth: Style.space(568)
+  implicitWidth: Style.space(612)
   implicitHeight: mainCol.implicitHeight
   readonly property alias defaultFocusTarget: keySink
 
@@ -80,15 +92,20 @@ Item {
   }
   onFollowedTeamsChanged: {
     if (showSetupDrawer && draftTeams.length === 0) _syncDraftFromSaved()
+    standingsConf = Model.defaultStandingsConf(followedTeams)
   }
   onOpenChanged: {
     if (!open) {
       expandedGameId = ""
+      expandedView = "watch"
     } else if (showSetupDrawer) {
       _syncDraftFromSaved()
     }
   }
-  onActiveTabChanged: expandedGameId = ""
+  onActiveTabChanged: {
+    expandedGameId = ""
+    expandedView = "watch"
+  }
 
   function _cardRadius() {
     var cr = Style.cornerRadius
@@ -142,7 +159,21 @@ Item {
 
   function _toggleExpanded(gameId) {
     var gid = String(gameId || "")
-    expandedGameId = (expandedGameId === gid) ? "" : gid
+    if (expandedGameId === gid) {
+      expandedGameId = ""
+      expandedView = "watch"
+    } else {
+      expandedGameId = gid
+      expandedView = "watch"
+    }
+  }
+
+  function _selectExpandedView(espnId, viewMode) {
+    expandedView = viewMode
+    var eid = String(espnId || "")
+    if ((viewMode === "players" || viewMode === "teams") && eid) {
+      gameStatsRequested(eid, false)
+    }
   }
 
   // Combined live + upcoming followed games for Tab 1.
@@ -174,6 +205,8 @@ Item {
         popup.tabSelected("results"); event.accepted = true
       } else if (event.key === Qt.Key_3) {
         popup.tabSelected("league"); event.accepted = true
+      } else if (event.key === Qt.Key_4) {
+        popup.tabSelected("standings"); event.accepted = true
       } else if (event.key === Qt.Key_R && !(event.modifiers & Qt.ControlModifier)) {
         popup.refreshRequested(); event.accepted = true
       }
@@ -191,6 +224,7 @@ Item {
       readonly property var modelData: gameData
 
       readonly property string gid: String((modelData && modelData.id) || "")
+      readonly property string espnEventId: String((modelData && (modelData.espnId || modelData.id)) || "")
       readonly property bool isLive: String((modelData && modelData.state) || "") === "in"
       readonly property bool isPost: String((modelData && modelData.state) || "") === "post"
       readonly property bool isExpanded: showWatchPicker && popup.expandedGameId === gid && gid !== ""
@@ -498,11 +532,11 @@ Item {
           }
         }
 
-        // Expandable Watch / Replay Service Picker (click any logo card to open its webpage!)
+        // Expandable Watch / Player Box Score / Team Stats Drawer
         Column {
           visible: gCard.isExpanded
           width: parent.width
-          spacing: Style.space(5)
+          spacing: Style.space(6)
 
           Rectangle {
             width: parent.width
@@ -510,35 +544,145 @@ Item {
             color: popup.cardBorder
           }
 
-          PlainText {
-            text: gCard.isPost ? strings.t("past.pickAction") : strings.t("watch.pickService")
-            color: popup.muted
-            font.family: Style.font.family
-            font.pixelSize: Math.max(8, Style.font.caption - 2)
-            font.bold: true
-          }
-
-          GridLayout {
+          // Mode selector bar: Watch/Replay · Player Stats (Box Score) · Team Stats
+          RowLayout {
             width: parent.width
-            columns: 2
-            columnSpacing: Style.space(6)
-            rowSpacing: Style.space(5)
+            spacing: Style.space(5)
 
             Repeater {
-              model: gCard.watchOpts
-              delegate: ServiceBadge {
+              model: [
+                {
+                  id: "watch",
+                  glyph: gCard.isPost ? "󰋚" : "󰻏",
+                  label: gCard.isPost ? strings.t("action.replay") : strings.t("action.watch")
+                },
+                {
+                  id: "players",
+                  glyph: "󰘱",
+                  label: (gCard.isLive || gCard.isPost) ? strings.t("stats.boxScore") : strings.t("stats.playerStats")
+                },
+                {
+                  id: "teams",
+                  glyph: "󰄨",
+                  label: strings.t("stats.teamStats")
+                }
+              ]
+              delegate: Rectangle {
                 required property var modelData
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                service: modelData
-                compact: false
-                interactive: true
-                themeAccent: popup.accent
-                themeFg: popup.fg
-                themeMuted: popup.muted
-                onClicked: popup.openWatchRequested(modelData.url, modelData.name)
+                readonly property bool active: popup.expandedView === modelData.id
+                radius: Math.max(2, popup._cardRadius() - 2)
+                color: active
+                  ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.20)
+                  : Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.05)
+                border.width: Style.spacing.hairline
+                border.color: active ? popup.accent : popup.cardBorder
+                implicitWidth: modeRow.implicitWidth + Style.space(12)
+                implicitHeight: Style.space(22)
+
+                Row {
+                  id: modeRow
+                  anchors.centerIn: parent
+                  spacing: Style.space(4)
+                  PlainText {
+                    text: modelData.glyph
+                    color: active ? popup.accent : popup.muted
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                  PlainText {
+                    text: modelData.label
+                    color: active ? popup.fg : popup.muted
+                    font.family: Style.font.family
+                    font.pixelSize: Math.max(8, Style.font.caption - 2)
+                    font.bold: active
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: popup._selectExpandedView(gCard.espnEventId, modelData.id)
+                }
               }
             }
+
+            Item { Layout.fillWidth: true }
+
+            Button {
+              visible: popup.expandedView === "players" || popup.expandedView === "teams"
+              text: ""
+              iconText: "󰑐"
+              iconSize: Style.font.caption
+              bordered: true
+              horizontalPadding: Style.space(5)
+              verticalPadding: Style.space(2)
+              tooltipText: Model.neutralizeMarkup(strings.t("action.refresh"))
+              foreground: popup.loadingStatsId === gCard.espnEventId ? popup.accent : popup.muted
+              accent: popup.accent
+              onClicked: popup.gameStatsRequested(gCard.espnEventId, true)
+            }
+          }
+
+          // Mode 1: Watch / Replay streaming launcher
+          Column {
+            visible: popup.expandedView === "watch"
+            width: parent.width
+            spacing: Style.space(5)
+
+            PlainText {
+              text: gCard.isPost ? strings.t("past.pickAction") : strings.t("watch.pickService")
+              color: popup.muted
+              font.family: Style.font.family
+              font.pixelSize: Math.max(8, Style.font.caption - 2)
+              font.bold: true
+            }
+
+            GridLayout {
+              width: parent.width
+              columns: 2
+              columnSpacing: Style.space(6)
+              rowSpacing: Style.space(5)
+
+              Repeater {
+                model: gCard.watchOpts
+                delegate: ServiceBadge {
+                  required property var modelData
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  service: modelData
+                  compact: false
+                  interactive: true
+                  themeAccent: popup.accent
+                  themeFg: popup.fg
+                  themeMuted: popup.muted
+                  onClicked: popup.openWatchRequested(modelData.url, modelData.name)
+                }
+              }
+            }
+          }
+
+          // Mode 2 & 3: In-panel Player Box Score & Team Stats
+          GameStatsView {
+            visible: popup.expandedView === "players" || popup.expandedView === "teams"
+            width: parent.width
+            strings: popup.strings
+            mode: popup.expandedView === "teams" ? "teams" : "players"
+            statsData: (popup.gameStatsById && gCard.espnEventId) ? (popup.gameStatsById[gCard.espnEventId] || null) : null
+            loading: popup.loadingStatsId === gCard.espnEventId
+            errorText: popup.statsError
+            logoDir: popup.logoDir
+            logosVersion: popup.logosVersion
+            defaultSide: (gCard.homeFollowed && !gCard.awayFollowed) ? "home" : "away"
+            fg: popup.fg
+            muted: popup.muted
+            accent: popup.accent
+            okCol: popup.okCol
+            critCol: popup.critCol
+            cardBg: popup.cardBg
+            cardBorder: popup.cardBorder
+            onRetryRequested: popup.gameStatsRequested(gCard.espnEventId, true)
           }
         }
       }
@@ -626,7 +770,8 @@ Item {
             model: [
               { id: "games", glyph: "󰠆", label: strings.t("tab.games") },
               { id: "results", glyph: "󰋚", label: strings.t("tab.results") },
-              { id: "league", glyph: "󰖟", label: strings.t("tab.league") }
+              { id: "league", glyph: "󰖟", label: strings.t("tab.league") },
+              { id: "standings", glyph: "󰔸", label: strings.t("tab.standings") }
             ]
             delegate: Rectangle {
               required property var modelData
@@ -703,9 +848,12 @@ Item {
         horizontalPadding: Style.space(6)
         verticalPadding: Style.space(3)
         tooltipText: Model.neutralizeMarkup(strings.t("action.refresh"))
-        foreground: popup.loadingSnapshot ? popup.accent : popup.muted
+        foreground: (popup.loadingSnapshot || popup.loadingStandings) ? popup.accent : popup.muted
         accent: popup.accent
-        onClicked: popup.refreshRequested()
+        onClicked: {
+          if (popup.activeTab === "standings") popup.standingsRequested(true)
+          else popup.refreshRequested()
+        }
       }
     }
 
@@ -1069,7 +1217,7 @@ Item {
       Flickable {
         visible: popup.combinedGames.length > 0
         width: parent.width
-        height: Math.min(Style.space(420), gamesCol.implicitHeight)
+        height: Math.min(Style.space(470), gamesCol.implicitHeight)
         contentWidth: width
         contentHeight: gamesCol.implicitHeight
         clip: true
@@ -1142,7 +1290,7 @@ Item {
       Flickable {
         visible: Model.toArray(popup.recentGames).length > 0
         width: parent.width
-        height: Math.min(Style.space(420), resultsCol.implicitHeight)
+        height: Math.min(Style.space(470), resultsCol.implicitHeight)
         contentWidth: width
         contentHeight: resultsCol.implicitHeight
         clip: true
@@ -1215,7 +1363,7 @@ Item {
       Flickable {
         visible: Model.toArray(popup.leagueGames).length > 0
         width: parent.width
-        height: Math.min(Style.space(420), leagueCol.implicitHeight)
+        height: Math.min(Style.space(470), leagueCol.implicitHeight)
         contentWidth: width
         contentHeight: leagueCol.implicitHeight
         clip: true
@@ -1241,6 +1389,30 @@ Item {
           }
         }
       }
+    }
+
+    // ==================== TAB 4: CONFERENCE STANDINGS ====================
+    StandingsView {
+      visible: !popup.showSetupDrawer && popup.activeTab === "standings"
+      width: parent.width
+      strings: popup.strings
+      standingsData: popup.standingsData
+      loading: popup.loadingStandings
+      errorText: popup.standingsError
+      followedTeams: popup.followedTeams
+      logoDir: popup.logoDir
+      logosVersion: popup.logosVersion
+      conference: popup.standingsConf
+      fg: popup.fg
+      muted: popup.muted
+      accent: popup.accent
+      okCol: popup.okCol
+      warnCol: popup.warnCol
+      critCol: popup.critCol
+      cardBg: popup.cardBg
+      cardBorder: popup.cardBorder
+      onConferenceChanged: popup.standingsConf = conference
+      onRetryRequested: popup.standingsRequested(true)
     }
   }
 }

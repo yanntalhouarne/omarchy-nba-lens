@@ -12,7 +12,7 @@ BarWidget {
   id: root
 
   property bool popupOpen: false
-  property string activeTab: "games" // "games" | "results" | "league"
+  property string activeTab: "games" // "games" | "results" | "league" | "standings"
   property bool setupOpen: false
   property bool demoMode: false
   property string previewBarDisplay: ""
@@ -39,6 +39,13 @@ BarWidget {
   property string toastText: ""
   property bool toastIsError: false
   property string lastNotifiedLiveIds: ""
+  property var gameStatsById: ({})
+  property string loadingStatsId: ""
+  property string statsError: ""
+  property var standingsData: null
+  property bool loadingStandings: false
+  property string standingsError: ""
+  property double standingsFetchedAtMs: 0
 
   readonly property var demoData: demoMode ? Model.buildDemoState() : null
   readonly property bool effectiveConfigured: (demoMode && demoData) ? demoData.configured : configured
@@ -49,6 +56,7 @@ BarWidget {
   readonly property var effectiveUpcoming: (demoMode && demoData) ? demoData.upcomingGames : upcomingGames
   readonly property var effectiveRecent: (demoMode && demoData) ? demoData.recentGames : recentGames
   readonly property var effectiveLeague: (demoMode && demoData) ? demoData.leagueGames : leagueGames
+  readonly property var effectiveStandings: demoMode ? Model.buildDemoStandings() : standingsData
 
   readonly property string barState: Model.computeBarState(effectiveConfigured, effectiveLive, effectiveUpcoming)
   readonly property bool showBarPill: barDisplayMode === "pill" && !vertical && effectiveConfigured
@@ -127,6 +135,7 @@ BarWidget {
       if (!configured) setupOpen = true
       if (logosVersion === 0) ensureLogos()
       refreshSnapshot(false)
+      if (activeTab === "standings") requestStandings(false)
     }
   }
 
@@ -190,6 +199,57 @@ BarWidget {
     _showToast(strings.t("toast.opening").arg(serviceName || safe), false)
   }
 
+  function requestGameStats(eventId, force) {
+    var eid = String(eventId || "").trim()
+    if (!/^[0-9]{6,14}$/.test(eid)) return
+    if (demoMode) {
+      var nextDemo = Object.assign({}, root.gameStatsById)
+      nextDemo[eid] = Model.buildDemoGameStats(eid)
+      root.gameStatsById = nextDemo
+      root.loadingStatsId = ""
+      root.statsError = ""
+      return
+    }
+    var existing = root.gameStatsById[eid]
+    if (!force && existing && existing.ok) {
+      var ageMs = Date.now() - Number(existing._fetchedAtMs || 0)
+      var ttlMs = existing.state === "post" ? 3600000 : 25000
+      if (ageMs < ttlMs) return
+    }
+    if (statsProc.running) {
+      if (statsProc.pendingEventId === eid && !force) return
+      statsProc.running = false
+    }
+    root.loadingStatsId = eid
+    root.statsError = ""
+    statsProc.pendingEventId = eid
+    statsProc.buf = ""
+    var cmd = ["python3", "-B", helperPath, "game-stats", eid]
+    if (force) cmd.push("--force")
+    statsProc.command = cmd
+    statsProc.running = true
+    statsWatchdog.restart()
+  }
+
+  function requestStandings(force) {
+    if (demoMode) return
+    if (!force && root.standingsData && root.standingsData.ok && (Date.now() - root.standingsFetchedAtMs) < 300000) {
+      return
+    }
+    if (standingsProc.running) {
+      if (!force) return
+      standingsProc.running = false
+    }
+    root.loadingStandings = true
+    root.standingsError = ""
+    standingsProc.buf = ""
+    var cmd = ["python3", "-B", helperPath, "standings"]
+    if (force) cmd.push("--force")
+    standingsProc.command = cmd
+    standingsProc.running = true
+    standingsWatchdog.restart()
+  }
+
   Component.onCompleted: {
     if (!demoMode) checkStatus()
   }
@@ -197,9 +257,13 @@ BarWidget {
   Component.onDestruction: {
     snapshotWatchdog.stop()
     saveWatchdog.stop()
+    statsWatchdog.stop()
+    standingsWatchdog.stop()
     if (statusProc.running) statusProc.running = false
     if (logosProc.running) logosProc.running = false
     if (snapshotProc.running) snapshotProc.running = false
+    if (statsProc.running) statsProc.running = false
+    if (standingsProc.running) standingsProc.running = false
     if (saveProc.running) {
       saveProc.payload = ""
       saveProc.stdinEnabled = false
@@ -237,6 +301,32 @@ BarWidget {
         saveProc.running = false
         root.savingConfig = false
         root.lastError = strings.t("error.saveFailed")
+      }
+    }
+  }
+
+  Timer {
+    id: statsWatchdog
+    interval: 15000
+    repeat: false
+    onTriggered: {
+      if (statsProc.running) {
+        statsProc.running = false
+        root.loadingStatsId = ""
+        root.statsError = strings.t("stats.unavailable")
+      }
+    }
+  }
+
+  Timer {
+    id: standingsWatchdog
+    interval: 15000
+    repeat: false
+    onTriggered: {
+      if (standingsProc.running) {
+        standingsProc.running = false
+        root.loadingStandings = false
+        root.standingsError = strings.t("standings.empty")
       }
     }
   }
@@ -327,6 +417,74 @@ BarWidget {
         } catch (e) {}
       }
       root.lastError = strings.t("error.requestFailed")
+    }
+  }
+
+  Process {
+    id: statsProc
+    property string buf: ""
+    property string pendingEventId: ""
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(chunk) { statsProc.buf += chunk }
+    }
+    onExited: function(code) {
+      if (statsProc.running) return
+      statsWatchdog.stop()
+      var eid = statsProc.pendingEventId
+      var raw = statsProc.buf.trim()
+      statsProc.buf = ""
+      if (root.loadingStatsId === eid) root.loadingStatsId = ""
+      if (code === 0 && raw) {
+        try {
+          var d = JSON.parse(raw)
+          if (d && d.ok && d.eventId) {
+            d._fetchedAtMs = Date.now()
+            var next = Object.assign({}, root.gameStatsById)
+            next[String(d.eventId)] = d
+            root.gameStatsById = next
+            root.statsError = ""
+            return
+          }
+          if (d && d.error) {
+            root.statsError = Model.truncateText(d.error, 140)
+            return
+          }
+        } catch (e) {}
+      }
+      root.statsError = strings.t("stats.unavailable")
+    }
+  }
+
+  Process {
+    id: standingsProc
+    property string buf: ""
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(chunk) { standingsProc.buf += chunk }
+    }
+    onExited: function(code) {
+      if (standingsProc.running) return
+      standingsWatchdog.stop()
+      root.loadingStandings = false
+      var raw = standingsProc.buf.trim()
+      standingsProc.buf = ""
+      if (code === 0 && raw) {
+        try {
+          var d = JSON.parse(raw)
+          if (d && d.ok) {
+            root.standingsData = d
+            root.standingsFetchedAtMs = Date.now()
+            root.standingsError = ""
+            return
+          }
+          if (d && d.error) {
+            root.standingsError = Model.truncateText(d.error, 140)
+            return
+          }
+        } catch (e) {}
+      }
+      root.standingsError = strings.t("standings.empty")
     }
   }
 
@@ -480,7 +638,7 @@ BarWidget {
     owner: root
     open: root.popupOpen
     focusTarget: panel.defaultFocusTarget
-    contentWidth: popup.fittedContentWidth(Style.space(568))
+    contentWidth: popup.fittedContentWidth(Style.space(612))
     contentHeight: popup.fittedContentHeight(panel.implicitHeight)
 
     NbaPanelContent {
@@ -507,14 +665,26 @@ BarWidget {
       lastError: root.lastError
       toastText: root.toastText
       toastIsError: root.toastIsError
+      gameStatsById: root.gameStatsById
+      loadingStatsId: root.loadingStatsId
+      statsError: root.statsError
+      standingsData: root.effectiveStandings
+      loadingStandings: root.loadingStandings
+      standingsError: root.standingsError
 
-      onTabSelected: function(tab) { root.activeTab = tab; root.setupOpen = false }
+      onTabSelected: function(tab) {
+        root.activeTab = tab
+        root.setupOpen = false
+        if (tab === "standings") root.requestStandings(false)
+      }
       onSetupToggled: function() { root.setupOpen = !root.setupOpen }
       onBarDisplayChanged: function(mode) { root.setBarDisplay(mode) }
       onCloseRequested: root.close()
       onRefreshRequested: root.refreshSnapshot(true)
       onSaveConfigRequested: function(teams, svcs) { root.saveConfig(teams, svcs) }
       onOpenWatchRequested: function(u, svcName) { root.openWatchUrl(u, svcName) }
+      onGameStatsRequested: function(eid, force) { root.requestGameStats(eid, force) }
+      onStandingsRequested: function(force) { root.requestStandings(force) }
     }
   }
 }

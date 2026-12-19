@@ -31,6 +31,7 @@ from typing import Any
 
 ESPN_HOST = "site.api.espn.com"
 ESPN_BASE = f"https://{ESPN_HOST}/apis/site/v2/sports/basketball/nba"
+ESPN_STANDINGS_URL = f"https://{ESPN_HOST}/apis/v2/sports/basketball/nba/standings"
 NBA_CDN_HOST = "cdn.nba.com"
 NBA_SCHEDULE_URL = f"https://{NBA_CDN_HOST}/static/json/staticData/scheduleLeagueV2_1.json"
 LOGO_CDN_HOST = "a.espncdn.com"
@@ -42,6 +43,9 @@ MAX_CONFIG_BYTES = 16 * 1024
 MAX_FOLLOWED_TEAMS = 8
 SCHEDULE_CACHE_TTL_SEC = 120
 NBA_INDEX_CACHE_TTL_SEC = 600
+STATS_LIVE_CACHE_TTL_SEC = 25
+STATS_POST_CACHE_TTL_SEC = 3600
+STANDINGS_CACHE_TTL_SEC = 300
 REQUEST_TIMEOUT_SEC = 8.0
 WALL_DEADLINE_SEC = 12.0
 
@@ -126,6 +130,7 @@ ALLOWED_DEEPLINK_HOSTS: set[str] = {
 
 _UNSAFE_URL_RE = re.compile(r"[\x00-\x1f\x7f\s\"'<>`\\;|$]")
 _GAME_ID_RE = re.compile(r"^[0-9]{8,12}$")
+_ESPN_EVENT_ID_RE = re.compile(r"^[0-9]{6,14}$")
 
 
 def _trunc(val: Any, limit: int = 80) -> str:
@@ -889,6 +894,476 @@ def build_snapshot(
     }
 
 
+def _parse_float(val: Any) -> float:
+    s = str(val or "").strip().replace("%", "")
+    if not s:
+        return 0.0
+    if "-" in s and not s.startswith("-"):
+        s = s.split("-", 1)[0]
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
+
+
+def _parse_int_safe(val: Any) -> int:
+    try:
+        return int(round(float(str(val or "0").strip())))
+    except ValueError:
+        return 0
+
+
+def parse_game_summary(event_id: str, raw: dict[str, Any]) -> dict[str, Any]:
+    header = raw.get("header") if isinstance(raw.get("header"), dict) else {}
+    comps = header.get("competitions") or []
+    comp = comps[0] if comps and isinstance(comps[0], dict) else {}
+
+    st_type = ((comp.get("status") or {}).get("type") or {})
+    state = str(st_type.get("state") or "pre").lower()
+    if state not in ("pre", "in", "post"):
+        state = "pre"
+    status_text = _trunc(st_type.get("shortDetail") or st_type.get("description") or "", 28)
+
+    def make_side(c: dict[str, Any] | None) -> dict[str, Any]:
+        c = c if isinstance(c, dict) else {}
+        tm = c.get("team") if isinstance(c.get("team"), dict) else {}
+        abbr = _norm_code(tm.get("abbreviation")) or _trunc(tm.get("abbreviation") or "", 6).upper()
+        name = _trunc(tm.get("shortDisplayName") or tm.get("name") or abbr, 24)
+        lscores: list[str] = []
+        for ls in c.get("linescores") or []:
+            if isinstance(ls, dict):
+                dv = _trunc(ls.get("displayValue") or ls.get("value") or "", 6)
+                if dv:
+                    lscores.append(dv)
+        rec = ""
+        recs = c.get("record") or c.get("records") or []
+        if isinstance(recs, list) and recs and isinstance(recs[0], dict):
+            rec = _trunc(recs[0].get("summary") or recs[0].get("displayValue") or "", 16)
+        return {
+            "abbr": abbr,
+            "name": name,
+            "score": _extract_score(c),
+            "record": rec,
+            "linescores": lscores[:8],
+            "players": [],
+            "dnpNames": [],
+            "leaders": [],
+        }
+
+    home_raw = None
+    away_raw = None
+    for c in comp.get("competitors") or []:
+        if not isinstance(c, dict):
+            continue
+        ha = str(c.get("homeAway") or "").lower()
+        if ha == "home":
+            home_raw = c
+        elif ha == "away":
+            away_raw = c
+    away_side = make_side(away_raw)
+    home_side = make_side(home_raw)
+
+    by_code: dict[str, dict[str, Any]] = {}
+    if away_side["abbr"]:
+        by_code[away_side["abbr"]] = away_side
+    if home_side["abbr"]:
+        by_code[home_side["abbr"]] = home_side
+
+    boxscore = raw.get("boxscore") if isinstance(raw.get("boxscore"), dict) else {}
+
+    # 1. Player box scores
+    for p_team in boxscore.get("players") or []:
+        if not isinstance(p_team, dict):
+            continue
+        t_code = _norm_code((p_team.get("team") or {}).get("abbreviation"))
+        target = by_code.get(t_code)
+        if not target:
+            continue
+        stat_groups = p_team.get("statistics") or []
+        if not stat_groups or not isinstance(stat_groups[0], dict):
+            continue
+        grp = stat_groups[0]
+        labels = [str(lb or "").strip().upper() for lb in (grp.get("labels") or [])]
+        idx_map = {lb: i for i, lb in enumerate(labels)}
+
+        def col(arr: list[Any], key: str, default: str = "-") -> str:
+            i = idx_map.get(key)
+            if i is None or i >= len(arr):
+                return default
+            v = _trunc(arr[i], 10)
+            return v if v else default
+
+        active_players: list[dict[str, Any]] = []
+        dnp_names: list[str] = []
+        for ath in grp.get("athletes") or []:
+            if not isinstance(ath, dict):
+                continue
+            info = ath.get("athlete") if isinstance(ath.get("athlete"), dict) else {}
+            name = _trunc(info.get("shortName") or info.get("displayName") or "", 24)
+            if not name:
+                continue
+            pos = _trunc((info.get("position") or {}).get("abbreviation") or "", 4)
+            jersey = _trunc(info.get("jersey") or "", 4)
+            starter = bool(ath.get("starter"))
+            dnp = bool(ath.get("didNotPlay"))
+            stats_arr = ath.get("stats") if isinstance(ath.get("stats"), list) else []
+            if dnp or not stats_arr:
+                dnp_names.append(name)
+                continue
+            active_players.append({
+                "name": name,
+                "pos": pos,
+                "jersey": jersey,
+                "starter": starter,
+                "min": col(stats_arr, "MIN", "0"),
+                "pts": col(stats_arr, "PTS", "0"),
+                "reb": col(stats_arr, "REB", "0"),
+                "ast": col(stats_arr, "AST", "0"),
+                "stl": col(stats_arr, "STL", "0"),
+                "blk": col(stats_arr, "BLK", "0"),
+                "to": col(stats_arr, "TO", "0"),
+                "fg": col(stats_arr, "FG", "0-0"),
+                "tp": col(stats_arr, "3PT", "0-0"),
+                "ft": col(stats_arr, "FT", "0-0"),
+                "pm": col(stats_arr, "+/-", "0"),
+            })
+
+        active_players.sort(
+            key=lambda pl: (
+                0 if pl["starter"] else 1,
+                -_parse_int_safe(pl["pts"]),
+                -_parse_int_safe(pl["min"]),
+            )
+        )
+        target["players"] = active_players[:20]
+        target["dnpNames"] = dnp_names[:10]
+
+    has_boxscore = bool(away_side["players"] or home_side["players"])
+
+    # 2. Team season / game leaders (shown for upcoming games or summary context)
+    cat_labels = {
+        "pointsPerGame": "PPG",
+        "reboundsPerGame": "RPG",
+        "assistsPerGame": "APG",
+        "points": "PTS",
+        "rebounds": "REB",
+        "assists": "AST",
+    }
+    for l_team in raw.get("leaders") or []:
+        if not isinstance(l_team, dict):
+            continue
+        t_code = _norm_code((l_team.get("team") or {}).get("abbreviation"))
+        target = by_code.get(t_code)
+        if not target:
+            continue
+        leaders_out: list[dict[str, str]] = []
+        for cat in l_team.get("leaders") or []:
+            if not isinstance(cat, dict):
+                continue
+            cname = str(cat.get("name") or "")
+            short_cat = cat_labels.get(cname) or _trunc(cat.get("shortDisplayName") or cat.get("displayName") or cname, 8)
+            entries = cat.get("leaders") or []
+            if not entries or not isinstance(entries[0], dict):
+                continue
+            top = entries[0]
+            info = top.get("athlete") if isinstance(top.get("athlete"), dict) else {}
+            pname = _trunc(info.get("shortName") or info.get("displayName") or "", 24)
+            pos = _trunc((info.get("position") or {}).get("abbreviation") or "", 4)
+            val = _trunc(top.get("displayValue") or (top.get("mainStat") or {}).get("value") or "", 12)
+            if pname and val:
+                leaders_out.append({
+                    "category": short_cat,
+                    "name": pname,
+                    "pos": pos,
+                    "value": val,
+                })
+        target["leaders"] = leaders_out[:4]
+
+    # 3. Side-by-side team statistics
+    t_stat_maps: dict[str, dict[str, str]] = {}
+    for t_entry in boxscore.get("teams") or []:
+        if not isinstance(t_entry, dict):
+            continue
+        t_code = _norm_code((t_entry.get("team") or {}).get("abbreviation"))
+        if not t_code:
+            continue
+        smap: dict[str, str] = {}
+        for st in t_entry.get("statistics") or []:
+            if isinstance(st, dict):
+                k = str(st.get("name") or "").strip()
+                v = _trunc(st.get("displayValue") or "", 20)
+                if k and v:
+                    smap[k] = v
+        t_stat_maps[t_code] = smap
+
+    amap = t_stat_maps.get(away_side["abbr"], {})
+    hmap = t_stat_maps.get(home_side["abbr"], {})
+    team_stats: list[dict[str, Any]] = []
+
+    def add_stat_row(
+        key: str,
+        label: str,
+        a_disp: str,
+        h_disp: str,
+        a_num: float,
+        h_num: float,
+        lower_better: bool = False,
+    ) -> None:
+        if not a_disp and not h_disp:
+            return
+        team_stats.append({
+            "key": key,
+            "label": label,
+            "awayDisplay": a_disp or "-",
+            "homeDisplay": h_disp or "-",
+            "awayNum": a_num,
+            "homeNum": h_num,
+            "lowerBetter": lower_better,
+        })
+
+    if has_boxscore or "fieldGoalsMade-fieldGoalsAttempted" in amap or "fieldGoalsMade-fieldGoalsAttempted" in hmap:
+        def fmt_shot(m: dict[str, str], made_key: str, pct_key: str) -> tuple[str, float]:
+            ma = m.get(made_key, "")
+            pct = m.get(pct_key, "")
+            if ma and pct:
+                p_clean = pct if pct.endswith("%") else f"{pct}%"
+                return f"{ma} ({p_clean})", _parse_float(pct)
+            if pct:
+                p_clean = pct if pct.endswith("%") else f"{pct}%"
+                return p_clean, _parse_float(pct)
+            return ma, _parse_float(ma)
+
+        a_d, a_n = fmt_shot(amap, "fieldGoalsMade-fieldGoalsAttempted", "fieldGoalPct")
+        h_d, h_n = fmt_shot(hmap, "fieldGoalsMade-fieldGoalsAttempted", "fieldGoalPct")
+        add_stat_row("fg", "FG", a_d, h_d, a_n, h_n)
+
+        a_d, a_n = fmt_shot(amap, "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "threePointFieldGoalPct")
+        h_d, h_n = fmt_shot(hmap, "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "threePointFieldGoalPct")
+        add_stat_row("tp", "3PT", a_d, h_d, a_n, h_n)
+
+        a_d, a_n = fmt_shot(amap, "freeThrowsMade-freeThrowsAttempted", "freeThrowPct")
+        h_d, h_n = fmt_shot(hmap, "freeThrowsMade-freeThrowsAttempted", "freeThrowPct")
+        add_stat_row("ft", "FT", a_d, h_d, a_n, h_n)
+
+        def fmt_reb(m: dict[str, str]) -> tuple[str, float]:
+            tot = m.get("totalRebounds", "")
+            off = m.get("offensiveRebounds", "")
+            if tot and off:
+                return f"{tot} ({off} off)", _parse_float(tot)
+            return tot, _parse_float(tot)
+
+        a_d, a_n = fmt_reb(amap)
+        h_d, h_n = fmt_reb(hmap)
+        add_stat_row("reb", "Rebounds", a_d, h_d, a_n, h_n)
+
+        for key, label, espn_key, low_b in (
+            ("ast", "Assists", "assists", False),
+            ("stl", "Steals", "steals", False),
+            ("blk", "Blocks", "blocks", False),
+            ("to", "Turnovers", "totalTurnovers", True),
+            ("pip", "Pts in Paint", "pointsInPaint", False),
+            ("fb", "Fast Break", "fastBreakPoints", False),
+            ("lead", "Biggest Lead", "largestLead", False),
+        ):
+            av = amap.get(espn_key) or (amap.get("turnovers", "") if espn_key == "totalTurnovers" else "")
+            hv = hmap.get(espn_key) or (hmap.get("turnovers", "") if espn_key == "totalTurnovers" else "")
+            add_stat_row(key, label, av, hv, _parse_float(av), _parse_float(hv), lower_better=low_b)
+    else:
+        # Upcoming pre-game season averages
+        for key, label, espn_key, suffix, low_b, compare_bar in (
+            ("ppg", "Pts / Game", "avgPoints", "", False, True),
+            ("oppg", "Opp Pts / G", "avgPointsAgainst", "", True, True),
+            ("fgp", "FG %", "fieldGoalPct", "%", False, True),
+            ("tpp", "3P %", "threePointFieldGoalPct", "%", False, True),
+            ("rpg", "Reb / Game", "avgRebounds", "", False, True),
+            ("apg", "Ast / Game", "avgAssists", "", False, True),
+            ("spg", "Stl / Game", "avgSteals", "", False, True),
+            ("bpg", "Blk / Game", "avgBlocks", "", False, True),
+            ("topg", "TO / Game", "avgTotalTurnovers", "", True, True),
+            ("l10", "Last 10", "Last Ten Games", "", False, True),
+            ("strk", "Streak", "streak", "", False, False),
+        ):
+            av = amap.get(espn_key, "")
+            hv = hmap.get(espn_key, "")
+            if suffix and av and not av.endswith(suffix):
+                av = av + suffix
+            if suffix and hv and not hv.endswith(suffix):
+                hv = hv + suffix
+            an = _parse_float(av) if compare_bar else 0.0
+            hn = _parse_float(hv) if compare_bar else 0.0
+            add_stat_row(key, label, av, hv, an, hn, lower_better=low_b)
+
+    return {
+        "ok": True,
+        "eventId": event_id,
+        "state": state,
+        "statusText": status_text,
+        "hasBoxscore": has_boxscore,
+        "away": away_side,
+        "home": home_side,
+        "teamStats": team_stats,
+    }
+
+
+def fetch_game_stats(
+    event_id: str,
+    *,
+    force: bool = False,
+    base_url: str = ESPN_BASE,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> dict[str, Any]:
+    eid = str(event_id or "").strip()
+    if not _ESPN_EVENT_ID_RE.match(eid):
+        raise ValueError("Invalid ESPN event ID")
+
+    cache_path = os.path.join(_cache_dir(), f"stats_{eid}.json")
+    if not force:
+        try:
+            st = os.lstat(cache_path)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid():
+                age = time.time() - st.st_mtime
+                if age < STATS_POST_CACHE_TTL_SEC:
+                    raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
+                    if raw:
+                        cached = json.loads(raw.decode("utf-8"))
+                        if isinstance(cached, dict) and cached.get("ok"):
+                            ttl = STATS_POST_CACHE_TTL_SEC if cached.get("state") == "post" else STATS_LIVE_CACHE_TTL_SEC
+                            if age < ttl:
+                                return cached
+        except Exception:
+            pass
+
+    data = fetch_espn_json(f"{base_url}/summary?event={eid}", allow_test_host=allow_test_host, ssl_ctx=ssl_ctx)
+    parsed = parse_game_summary(eid, data)
+    try:
+        _write_private_atomic(cache_path, json.dumps(parsed).encode("utf-8"))
+    except OSError:
+        pass
+    return parsed
+
+
+def parse_standings(raw: dict[str, Any]) -> dict[str, Any]:
+    east: list[dict[str, Any]] = []
+    west: list[dict[str, Any]] = []
+
+    def _fmt_diff(raw_diff: str) -> str:
+        s = raw_diff.strip()
+        if not s:
+            return "0.0"
+        try:
+            v = float(s)
+            if v > 0:
+                return f"+{v:.1f}"
+            return f"{v:.1f}"
+        except ValueError:
+            return s
+
+    for child in raw.get("children") or []:
+        if not isinstance(child, dict):
+            continue
+        cname = str(child.get("name") or child.get("abbreviation") or "").lower()
+        target = east if "east" in cname else (west if "west" in cname else None)
+        if target is None:
+            continue
+        entries = ((child.get("standings") or {}).get("entries")) or []
+        for ent in entries:
+            if not isinstance(ent, dict):
+                continue
+            tm = ent.get("team") if isinstance(ent.get("team"), dict) else {}
+            abbr = _norm_code(tm.get("abbreviation"))
+            if not abbr:
+                continue
+            name = _trunc(tm.get("shortDisplayName") or tm.get("name") or abbr, 22)
+            smap: dict[str, str] = {}
+            vmap: dict[str, float] = {}
+            for st in ent.get("stats") or []:
+                if not isinstance(st, dict):
+                    continue
+                k = str(st.get("name") or "").strip()
+                if not k:
+                    continue
+                dv = _trunc(st.get("displayValue") or "", 14)
+                if dv:
+                    smap[k] = dv
+                val = st.get("value")
+                if isinstance(val, (int, float)):
+                    vmap[k] = float(val)
+
+            seed = int(round(vmap.get("playoffSeed", _parse_float(smap.get("playoffSeed", "99")))))
+            wins = int(round(vmap.get("wins", _parse_float(smap.get("wins", "0")))))
+            losses = int(round(vmap.get("losses", _parse_float(smap.get("losses", "0")))))
+            win_pct_val = vmap.get("winPercent", _parse_float(smap.get("winPercent", "0")))
+            pct = smap.get("winPercent") or f"{win_pct_val:.3f}".lstrip("0")
+            gb = smap.get("gamesBehind") or "-"
+            if gb in ("0", "0.0"):
+                gb = "-"
+            target.append({
+                "seed": seed if 1 <= seed <= 15 else 99,
+                "abbr": abbr,
+                "name": name,
+                "w": wins,
+                "l": losses,
+                "pct": pct,
+                "gb": gb,
+                "l10": smap.get("Last Ten Games") or "-",
+                "streak": smap.get("streak") or "-",
+                "diff": _fmt_diff(smap.get("differential") or ""),
+                "home": smap.get("Home") or "-",
+                "away": smap.get("Road") or "-",
+                "_pctVal": win_pct_val,
+            })
+
+    for conf_list in (east, west):
+        conf_list.sort(key=lambda r: (r["seed"], -r["_pctVal"], -r["w"], r["abbr"]))
+        for idx, row in enumerate(conf_list, start=1):
+            if row["seed"] > 15:
+                row["seed"] = idx
+            row.pop("_pctVal", None)
+
+    season_obj = raw.get("season") if isinstance(raw.get("season"), dict) else {}
+    season_label = _trunc(season_obj.get("displayName") or str(season_obj.get("year") or ""), 20)
+    return {
+        "ok": True,
+        "season": season_label,
+        "east": east[:15],
+        "west": west[:15],
+    }
+
+
+def fetch_standings(
+    *,
+    force: bool = False,
+    standings_url: str = ESPN_STANDINGS_URL,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> dict[str, Any]:
+    cache_path = os.path.join(_cache_dir(), "standings.json")
+    if not force:
+        try:
+            st = os.lstat(cache_path)
+            if (
+                stat.S_ISREG(st.st_mode)
+                and st.st_uid == os.getuid()
+                and (time.time() - st.st_mtime) < STANDINGS_CACHE_TTL_SEC
+            ):
+                raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
+                if raw:
+                    cached = json.loads(raw.decode("utf-8"))
+                    if isinstance(cached, dict) and cached.get("ok"):
+                        return cached
+        except Exception:
+            pass
+
+    data = fetch_espn_json(standings_url, allow_test_host=allow_test_host, ssl_ctx=ssl_ctx)
+    parsed = parse_standings(data)
+    try:
+        _write_private_atomic(cache_path, json.dumps(parsed).encode("utf-8"))
+    except OSError:
+        pass
+    return parsed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NBALens NBA helper")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -897,6 +1372,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("ensure-logos")
     snap_p = sub.add_parser("snapshot")
     snap_p.add_argument("--force", action="store_true")
+    stats_p = sub.add_parser("game-stats")
+    stats_p.add_argument("event_id")
+    stats_p.add_argument("--force", action="store_true")
+    stand_p = sub.add_parser("standings")
+    stand_p.add_argument("--force", action="store_true")
 
     args = parser.parse_args(argv)
     try:
@@ -945,6 +1425,16 @@ def main(argv: list[str] | None = None) -> int:
             cfg = load_config()
             snap = build_snapshot(cfg, force=bool(args.force))
             print(json.dumps(snap))
+            return 0
+
+        if args.cmd == "game-stats":
+            res = fetch_game_stats(args.event_id, force=bool(args.force))
+            print(json.dumps(res))
+            return 0
+
+        if args.cmd == "standings":
+            res = fetch_standings(force=bool(args.force))
+            print(json.dumps(res))
             return 0
     except Exception as exc:
         print(json.dumps({"ok": False, "error": _trunc(str(exc), 140)}))

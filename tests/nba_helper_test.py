@@ -301,6 +301,178 @@ class NbaHelperTests(unittest.TestCase):
         self.assertEqual(rg["away"]["abbr"], "GSW")
         self.assertEqual(rg["nbaGameId"], "0022600350")
 
+    def test_game_stats_parsing_and_event_id_validation(self) -> None:
+        # Reject invalid / injection event IDs before any network or disk access.
+        for bad in ("", "abc", "../etc/passwd", "401910134&foo=1", "123"):
+            with self.assertRaises(ValueError):
+                nba_helper.fetch_game_stats(bad)
+
+        # Completed game summary: starters sorted first, DNP separated, linescores & teamStats parsed.
+        past_summary = {
+            "header": {
+                "competitions": [{
+                    "status": {"type": {"state": "post", "shortDetail": "Final"}},
+                    "competitors": [
+                        {
+                            "homeAway": "home",
+                            "score": "117",
+                            "team": {"abbreviation": "MIA", "shortDisplayName": "Heat"},
+                            "linescores": [{"displayValue": "30"}, {"displayValue": "28"}, {"displayValue": "36"}, {"displayValue": "23"}],
+                        },
+                        {
+                            "homeAway": "away",
+                            "score": "106",
+                            "team": {"abbreviation": "LAC", "shortDisplayName": "Clippers"},
+                            "linescores": [{"displayValue": "33"}, {"displayValue": "20"}, {"displayValue": "23"}, {"displayValue": "30"}],
+                        },
+                    ],
+                }]
+            },
+            "boxscore": {
+                "players": [
+                    {
+                        "team": {"abbreviation": "MIA"},
+                        "statistics": [{
+                            "labels": ["MIN", "PTS", "FG", "3PT", "FT", "REB", "AST", "TO", "STL", "BLK", "+/-"],
+                            "athletes": [
+                                {"starter": False, "didNotPlay": False, "athlete": {"shortName": "J. Jaquez Jr.", "position": {"abbreviation": "F"}}, "stats": ["24", "14", "6-10", "1-2", "1-1", "5", "3", "1", "1", "0", "+8"]},
+                                {"starter": True, "didNotPlay": False, "athlete": {"shortName": "B. Adebayo", "position": {"abbreviation": "C"}}, "stats": ["36", "24", "9-15", "1-3", "5-6", "12", "4", "2", "1", "2", "+15"]},
+                                {"starter": False, "didNotPlay": True, "athlete": {"shortName": "K. Ware", "position": {"abbreviation": "C"}}, "stats": []},
+                            ],
+                        }],
+                    }
+                ],
+                "teams": [
+                    {
+                        "team": {"abbreviation": "LAC"},
+                        "statistics": [
+                            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "39-87"},
+                            {"name": "fieldGoalPct", "displayValue": "45"},
+                            {"name": "totalRebounds", "displayValue": "35"},
+                            {"name": "offensiveRebounds", "displayValue": "5"},
+                            {"name": "totalTurnovers", "displayValue": "19"},
+                        ],
+                    },
+                    {
+                        "team": {"abbreviation": "MIA"},
+                        "statistics": [
+                            {"name": "fieldGoalsMade-fieldGoalsAttempted", "displayValue": "42-89"},
+                            {"name": "fieldGoalPct", "displayValue": "47"},
+                            {"name": "totalRebounds", "displayValue": "49"},
+                            {"name": "offensiveRebounds", "displayValue": "11"},
+                            {"name": "totalTurnovers", "displayValue": "14"},
+                        ],
+                    },
+                ],
+            },
+        }
+        parsed = nba_helper.parse_game_summary("401910134", past_summary)
+        self.assertTrue(parsed["ok"])
+        self.assertTrue(parsed["hasBoxscore"])
+        self.assertEqual(parsed["home"]["linescores"], ["30", "28", "36", "23"])
+        self.assertEqual(parsed["home"]["players"][0]["name"], "B. Adebayo")
+        self.assertTrue(parsed["home"]["players"][0]["starter"])
+        self.assertEqual(parsed["home"]["dnpNames"], ["K. Ware"])
+        by_key = {s["key"]: s for s in parsed["teamStats"]}
+        self.assertEqual(by_key["fg"]["homeDisplay"], "42-89 (47%)")
+        self.assertEqual(by_key["reb"]["homeDisplay"], "49 (11 off)")
+        self.assertTrue(by_key["to"]["lowerBetter"])
+
+        # Pre-game summary: falls back cleanly to season team averages & leaders.
+        pre_summary = {
+            "header": {
+                "competitions": [{
+                    "status": {"type": {"state": "pre", "shortDetail": "7:30 PM"}},
+                    "competitors": [
+                        {"homeAway": "home", "score": "0", "team": {"abbreviation": "MIA", "shortDisplayName": "Heat"}},
+                        {"homeAway": "away", "score": "0", "team": {"abbreviation": "SAC", "shortDisplayName": "Kings"}},
+                    ],
+                }]
+            },
+            "boxscore": {
+                "teams": [
+                    {"team": {"abbreviation": "SAC"}, "statistics": [{"name": "avgPoints", "displayValue": "106.1"}, {"name": "avgPointsAgainst", "displayValue": "118.1"}]},
+                    {"team": {"abbreviation": "MIA"}, "statistics": [{"name": "avgPoints", "displayValue": "118.5"}, {"name": "avgPointsAgainst", "displayValue": "116.0"}]},
+                ]
+            },
+            "leaders": [
+                {"team": {"abbreviation": "MIA"}, "leaders": [{"name": "pointsPerGame", "leaders": [{"displayValue": "27.2", "athlete": {"shortName": "B. Adebayo", "position": {"abbreviation": "C"}}}]}]}
+            ],
+        }
+        pre_parsed = nba_helper.parse_game_summary("401910153", pre_summary)
+        self.assertFalse(pre_parsed["hasBoxscore"])
+        self.assertEqual(pre_parsed["home"]["leaders"][0]["category"], "PPG")
+        pre_keys = {s["key"]: s for s in pre_parsed["teamStats"]}
+        self.assertEqual(pre_keys["ppg"]["homeDisplay"], "118.5")
+        self.assertTrue(pre_keys["oppg"]["lowerBetter"])
+
+    def test_standings_parsing_and_seed_sorting(self) -> None:
+        raw = {
+            "season": {"displayName": "2026-27"},
+            "children": [
+                {
+                    "name": "Eastern Conference",
+                    "standings": {
+                        "entries": [
+                            {
+                                "team": {"abbreviation": "NY", "shortDisplayName": "Knicks"},
+                                "stats": [
+                                    {"name": "playoffSeed", "value": 3, "displayValue": "3"},
+                                    {"name": "wins", "value": 18, "displayValue": "18"},
+                                    {"name": "losses", "value": 10, "displayValue": "10"},
+                                    {"name": "winPercent", "value": 0.643, "displayValue": ".643"},
+                                    {"name": "gamesBehind", "displayValue": "2.5"},
+                                    {"name": "Last Ten Games", "displayValue": "6-4"},
+                                    {"name": "streak", "displayValue": "L1"},
+                                    {"name": "differential", "displayValue": "+3.2"},
+                                ],
+                            },
+                            {
+                                "team": {"abbreviation": "MIA", "shortDisplayName": "Heat"},
+                                "stats": [
+                                    {"name": "playoffSeed", "value": 1, "displayValue": "1"},
+                                    {"name": "wins", "value": 21, "displayValue": "21"},
+                                    {"name": "losses", "value": 8, "displayValue": "8"},
+                                    {"name": "winPercent", "value": 0.724, "displayValue": ".724"},
+                                    {"name": "gamesBehind", "displayValue": "0"},
+                                    {"name": "Last Ten Games", "displayValue": "8-2"},
+                                    {"name": "streak", "displayValue": "W4"},
+                                    {"name": "differential", "displayValue": "6.5"},
+                                ],
+                            },
+                        ]
+                    },
+                },
+                {
+                    "name": "Western Conference",
+                    "standings": {
+                        "entries": [
+                            {
+                                "team": {"abbreviation": "GS", "shortDisplayName": "Warriors"},
+                                "stats": [
+                                    {"name": "playoffSeed", "value": 2, "displayValue": "2"},
+                                    {"name": "wins", "value": 19, "displayValue": "19"},
+                                    {"name": "losses", "value": 9, "displayValue": "9"},
+                                    {"name": "winPercent", "value": 0.679, "displayValue": ".679"},
+                                    {"name": "gamesBehind", "displayValue": "1.0"},
+                                    {"name": "Last Ten Games", "displayValue": "7-3"},
+                                    {"name": "streak", "displayValue": "W2"},
+                                    {"name": "differential", "displayValue": "+5.1"},
+                                ],
+                            }
+                        ]
+                    },
+                },
+            ],
+        }
+        parsed = nba_helper.parse_standings(raw)
+        self.assertTrue(parsed["ok"])
+        self.assertEqual(parsed["season"], "2026-27")
+        self.assertEqual([t["abbr"] for t in parsed["east"]], ["MIA", "NYK"])
+        self.assertEqual(parsed["east"][0]["gb"], "-")
+        self.assertEqual(parsed["east"][0]["diff"], "+6.5")
+        self.assertEqual(parsed["west"][0]["abbr"], "GSW")
+
 
 if __name__ == "__main__":
     unittest.main()

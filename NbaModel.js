@@ -697,3 +697,182 @@ function buildDemoState() {
     ]
   }
 }
+
+function quarterLabel(idx) {
+  var n = Number(idx) || 0
+  if (n < 4) return "Q" + String(n + 1)
+  if (n === 4) return "OT"
+  return String(n - 3) + "OT"
+}
+
+function teamStatWinner(awayNum, homeNum, lowerBetter) {
+  var a = Number(awayNum) || 0
+  var h = Number(homeNum) || 0
+  if (a === h || (a <= 0 && h <= 0)) return "tie"
+  if (lowerBetter) return a < h ? "away" : "home"
+  return a > h ? "away" : "home"
+}
+
+function teamStatShare(awayNum, homeNum) {
+  var a = Math.max(0, Number(awayNum) || 0)
+  var h = Math.max(0, Number(homeNum) || 0)
+  if (a + h <= 0) return { awayPct: 0.5, homePct: 0.5 }
+  var ap = Math.max(0.08, Math.min(0.92, a / (a + h)))
+  return { awayPct: ap, homePct: 1.0 - ap }
+}
+
+function buildDemoGameStats(eventId) {
+  var eid = String(eventId || "")
+  if (eid === "401910172") {
+    return {
+      ok: true,
+      eventId: eid,
+      state: "pre",
+      statusText: "8:00 PM",
+      hasBoxscore: false,
+      away: {
+        abbr: "BOS",
+        name: "Celtics",
+        score: 0,
+        record: "21-6",
+        linescores: [],
+        players: [],
+        dnpNames: [],
+        leaders: [
+          { category: "PPG", name: "J. Tatum", pos: "F", value: "28.4" },
+          { category: "RPG", name: "J. Tatum", pos: "F", value: "8.9" },
+          { category: "APG", name: "D. White", pos: "G", value: "6.4" }
+        ]
+      },
+      home: {
+        abbr: "LAL",
+        name: "Lakers",
+        score: 0,
+        record: "18-9",
+        linescores: [],
+        players: [],
+        dnpNames: [],
+        leaders: [
+          { category: "PPG", name: "L. Doncic", pos: "G", value: "29.1" },
+          { category: "RPG", name: "L. James", pos: "F", value: "8.2" },
+          { category: "APG", name: "L. Doncic", pos: "G", value: "8.7" }
+        ]
+      },
+      teamStats: [
+        { key: "ppg", label: "Pts / Game", awayDisplay: "119.4", homeDisplay: "116.2", awayNum: 119.4, homeNum: 116.2, lowerBetter: false },
+        { key: "oppg", label: "Opp Pts / G", awayDisplay: "108.6", homeDisplay: "112.1", awayNum: 108.6, homeNum: 112.1, lowerBetter: true },
+        { key: "fgp", label: "FG %", awayDisplay: "48%", homeDisplay: "47%", awayNum: 48, homeNum: 47, lowerBetter: false },
+        { key: "tpp", label: "3P %", awayDisplay: "39%", homeDisplay: "36%", awayNum: 39, homeNum: 36, lowerBetter: false },
+        { key: "rpg", label: "Reb / Game", awayDisplay: "45.2", homeDisplay: "43.8", awayNum: 45.2, homeNum: 43.8, lowerBetter: false },
+        { key: "apg", label: "Ast / Game", awayDisplay: "27.1", homeDisplay: "26.4", awayNum: 27.1, homeNum: 26.4, lowerBetter: false },
+        { key: "topg", label: "TO / Game", awayDisplay: "12.2", homeDisplay: "13.9", awayNum: 12.2, homeNum: 13.9, lowerBetter: true }
+      ]
+    }
+  }
+
+  return {
+    ok: true,
+    eventId: eid || "401910110",
+    state: eid === "401910148" ? "in" : "post",
+    statusText: eid === "401910148" ? "Q3 · 4:18" : "Final",
+    hasBoxscore: true,
+    away: {
+      abbr: "PHX",
+      name: "Suns",
+      score: 111,
+      record: "14-13",
+      linescores: ["28", "26", "31", "26"],
+      players: [
+        { name: "D. Booker", pos: "G", starter: true, min: "37", pts: "31", reb: "4", ast: "7", stl: "1", blk: "0", to: "3", fg: "11-22", tp: "4-9", ft: "5-6", pm: "-4" },
+        { name: "K. Durant", pos: "F", starter: true, min: "36", pts: "27", reb: "8", ast: "4", stl: "0", blk: "2", to: "2", fg: "10-19", tp: "3-7", ft: "4-4", pm: "-2" },
+        { name: "B. Beal", pos: "G", starter: true, min: "31", pts: "16", reb: "3", ast: "5", stl: "2", blk: "0", to: "2", fg: "6-14", tp: "2-5", ft: "2-2", pm: "-7" },
+        { name: "J. Nurkic", pos: "C", starter: true, min: "27", pts: "11", reb: "12", ast: "3", stl: "1", blk: "1", to: "3", fg: "5-9", tp: "0-1", ft: "1-2", pm: "-9" },
+        { name: "G. Allen", pos: "G", starter: true, min: "29", pts: "12", reb: "3", ast: "2", stl: "1", blk: "0", to: "1", fg: "4-8", tp: "4-7", ft: "0-0", pm: "-5" },
+        { name: "R. O'Neale", pos: "F", starter: false, min: "22", pts: "8", reb: "5", ast: "2", stl: "1", blk: "1", to: "0", fg: "3-7", tp: "2-6", ft: "0-0", pm: "+3" }
+      ],
+      dnpNames: ["M. Plumlee"],
+      leaders: []
+    },
+    home: {
+      abbr: "LAL",
+      name: "Lakers",
+      score: 118,
+      record: "18-9",
+      linescores: ["31", "29", "28", "30"],
+      players: [
+        { name: "L. Doncic", pos: "G", starter: true, min: "36", pts: "34", reb: "9", ast: "11", stl: "2", blk: "0", to: "3", fg: "12-23", tp: "5-11", ft: "5-6", pm: "+12" },
+        { name: "L. James", pos: "F", starter: true, min: "35", pts: "26", reb: "8", ast: "9", stl: "1", blk: "1", to: "2", fg: "10-17", tp: "2-5", ft: "4-5", pm: "+9" },
+        { name: "A. Reaves", pos: "G", starter: true, min: "33", pts: "21", reb: "5", ast: "6", stl: "1", blk: "0", to: "1", fg: "7-13", tp: "3-7", ft: "4-4", pm: "+11" },
+        { name: "R. Hachimura", pos: "F", starter: true, min: "30", pts: "15", reb: "6", ast: "1", stl: "0", blk: "1", to: "1", fg: "6-11", tp: "2-4", ft: "1-2", pm: "+6" },
+        { name: "J. Hayes", pos: "C", starter: true, min: "24", pts: "10", reb: "9", ast: "2", stl: "1", blk: "2", to: "1", fg: "5-6", tp: "0-0", ft: "0-0", pm: "+8" },
+        { name: "D. Finney-Smith", pos: "F", starter: false, min: "25", pts: "9", reb: "5", ast: "2", stl: "2", blk: "1", to: "0", fg: "3-7", tp: "3-6", ft: "0-0", pm: "+4" }
+      ],
+      dnpNames: ["J. Vanderbilt"],
+      leaders: []
+    },
+    teamStats: [
+      { key: "fg", label: "FG", awayDisplay: "41-85 (48%)", homeDisplay: "44-84 (52%)", awayNum: 48, homeNum: 52, lowerBetter: false },
+      { key: "tp", label: "3PT", awayDisplay: "15-37 (41%)", homeDisplay: "15-35 (43%)", awayNum: 41, homeNum: 43, lowerBetter: false },
+      { key: "ft", label: "FT", awayDisplay: "14-18 (78%)", homeDisplay: "15-19 (79%)", awayNum: 78, homeNum: 79, lowerBetter: false },
+      { key: "reb", label: "Rebounds", awayDisplay: "38 (7 off)", homeDisplay: "46 (10 off)", awayNum: 38, homeNum: 46, lowerBetter: false },
+      { key: "ast", label: "Assists", awayDisplay: "25", homeDisplay: "31", awayNum: 25, homeNum: 31, lowerBetter: false },
+      { key: "stl", label: "Steals", awayDisplay: "6", homeDisplay: "8", awayNum: 6, homeNum: 8, lowerBetter: false },
+      { key: "blk", label: "Blocks", awayDisplay: "4", homeDisplay: "5", awayNum: 4, homeNum: 5, lowerBetter: false },
+      { key: "to", label: "Turnovers", awayDisplay: "14", homeDisplay: "10", awayNum: 14, homeNum: 10, lowerBetter: true },
+      { key: "pip", label: "Pts in Paint", awayDisplay: "44", homeDisplay: "52", awayNum: 44, homeNum: 52, lowerBetter: false },
+      { key: "fb", label: "Fast Break", awayDisplay: "13", homeDisplay: "21", awayNum: 13, homeNum: 21, lowerBetter: false },
+      { key: "lead", label: "Biggest Lead", awayDisplay: "6", homeDisplay: "15", awayNum: 6, homeNum: 15, lowerBetter: false }
+    ]
+  }
+}
+
+function defaultStandingsConf(followedTeams) {
+  var arr = toArray(followedTeams)
+  if (arr.length > 0) {
+    var tm = getTeam(arr[0])
+    if (tm && tm.conf === "East") return "East"
+    if (tm && tm.conf === "West") return "West"
+  }
+  return "East"
+}
+
+function buildDemoStandings() {
+  return {
+    ok: true,
+    season: "2026-27",
+    east: [
+      { seed: 1, abbr: "BOS", name: "Celtics", w: 20, l: 8, pct: ".714", gb: "-", l10: "8-2", streak: "W8", diff: "+9.6" },
+      { seed: 2, abbr: "PHI", name: "76ers", w: 19, l: 9, pct: ".679", gb: "1", l10: "5-5", streak: "W1", diff: "-0.8" },
+      { seed: 3, abbr: "MIA", name: "Heat", w: 18, l: 9, pct: ".667", gb: "1.5", l10: "8-2", streak: "W1", diff: "+2.4" },
+      { seed: 4, abbr: "ATL", name: "Hawks", w: 16, l: 10, pct: ".615", gb: "3", l10: "6-4", streak: "W1", diff: "+2.1" },
+      { seed: 5, abbr: "DET", name: "Pistons", w: 16, l: 11, pct: ".593", gb: "3.5", l10: "5-5", streak: "W1", diff: "+4.0" },
+      { seed: 6, abbr: "ORL", name: "Magic", w: 14, l: 12, pct: ".538", gb: "5", l10: "7-3", streak: "W1", diff: "0.0" },
+      { seed: 7, abbr: "NYK", name: "Knicks", w: 14, l: 13, pct: ".519", gb: "5.5", l10: "5-5", streak: "L2", diff: "+1.1" },
+      { seed: 8, abbr: "CLE", name: "Cavaliers", w: 13, l: 14, pct: ".481", gb: "6.5", l10: "4-6", streak: "L1", diff: "-0.5" },
+      { seed: 9, abbr: "IND", name: "Pacers", w: 12, l: 15, pct: ".444", gb: "7.5", l10: "5-5", streak: "W2", diff: "-1.9" },
+      { seed: 10, abbr: "CHI", name: "Bulls", w: 11, l: 16, pct: ".407", gb: "8.5", l10: "4-6", streak: "L2", diff: "-2.8" },
+      { seed: 11, abbr: "TOR", name: "Raptors", w: 10, l: 18, pct: ".357", gb: "10", l10: "3-7", streak: "L3", diff: "-4.2" },
+      { seed: 12, abbr: "CHA", name: "Hornets", w: 9, l: 19, pct: ".321", gb: "11", l10: "4-6", streak: "W1", diff: "-5.1" },
+      { seed: 13, abbr: "BKN", name: "Nets", w: 8, l: 20, pct: ".286", gb: "12", l10: "2-8", streak: "L4", diff: "-6.4" },
+      { seed: 14, abbr: "WAS", name: "Wizards", w: 7, l: 21, pct: ".250", gb: "13", l10: "2-8", streak: "L3", diff: "-8.0" },
+      { seed: 15, abbr: "MIL", name: "Bucks", w: 5, l: 24, pct: ".172", gb: "15.5", l10: "3-7", streak: "L6", diff: "-10.5" }
+    ],
+    west: [
+      { seed: 1, abbr: "SAS", name: "Spurs", w: 23, l: 6, pct: ".793", gb: "-", l10: "8-2", streak: "L1", diff: "+9.8" },
+      { seed: 2, abbr: "LAL", name: "Lakers", w: 21, l: 6, pct: ".778", gb: "1", l10: "7-3", streak: "W3", diff: "+5.7" },
+      { seed: 3, abbr: "HOU", name: "Rockets", w: 21, l: 7, pct: ".750", gb: "1.5", l10: "8-2", streak: "W2", diff: "+9.0" },
+      { seed: 4, abbr: "MIN", name: "Timberwolves", w: 20, l: 9, pct: ".690", gb: "3", l10: "6-4", streak: "L2", diff: "+7.5" },
+      { seed: 5, abbr: "MEM", name: "Grizzlies", w: 19, l: 10, pct: ".655", gb: "4", l10: "5-5", streak: "L1", diff: "+6.1" },
+      { seed: 6, abbr: "POR", name: "Trail Blazers", w: 16, l: 11, pct: ".593", gb: "6", l10: "5-5", streak: "W1", diff: "+3.1" },
+      { seed: 7, abbr: "OKC", name: "Thunder", w: 16, l: 12, pct: ".571", gb: "6.5", l10: "6-4", streak: "W2", diff: "+4.2" },
+      { seed: 8, abbr: "DEN", name: "Nuggets", w: 15, l: 13, pct: ".536", gb: "7.5", l10: "5-5", streak: "L1", diff: "+1.4" },
+      { seed: 9, abbr: "GSW", name: "Warriors", w: 14, l: 14, pct: ".500", gb: "8.5", l10: "4-6", streak: "W1", diff: "+0.3" },
+      { seed: 10, abbr: "DAL", name: "Mavericks", w: 13, l: 15, pct: ".464", gb: "9.5", l10: "5-5", streak: "L1", diff: "-1.2" },
+      { seed: 11, abbr: "PHX", name: "Suns", w: 12, l: 16, pct: ".429", gb: "10.5", l10: "4-6", streak: "L2", diff: "-2.1" },
+      { seed: 12, abbr: "LAC", name: "Clippers", w: 11, l: 17, pct: ".393", gb: "11.5", l10: "3-7", streak: "L1", diff: "-3.4" },
+      { seed: 13, abbr: "NOP", name: "Pelicans", w: 9, l: 19, pct: ".321", gb: "13.5", l10: "3-7", streak: "L3", diff: "-5.8" },
+      { seed: 14, abbr: "UTA", name: "Jazz", w: 7, l: 21, pct: ".250", gb: "15.5", l10: "2-8", streak: "L4", diff: "-7.9" },
+      { seed: 15, abbr: "SAC", name: "Kings", w: 4, l: 22, pct: ".154", gb: "17.5", l10: "2-8", streak: "W1", diff: "-11.3" }
+    ]
+  }
+}
