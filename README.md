@@ -22,25 +22,20 @@ Follow your favorite NBA teams directly from the [Omarchy](https://omarchy.org) 
 - **Local verified logo cache:** Team PNG logos are fetched once from a fixed 30-team table on `https://a.espncdn.com`, verified against PNG magic bytes and a 256 KiB size cap, cached privately (`0600`) in `~/.cache/omarchy/nba-lens/logos/`, and fall back automatically to local color-coded badges when offline. Streaming service icons are drawn locally with QML `Canvas`, and every text sink uses `PlainText` with markup neutralization on tooltips.
 - **Private atomic local storage:** Followed teams and streaming preferences are stored atomically (`0600`) in `~/.config/omarchy/nba-lens/config.json`.
 
-## Installation
+## Installation & Removal
 
-Install from the Omarchy Plugin Manager, or clone manually into `~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens` and add it to your Omarchy bar:
+Install from the Omarchy Plugin Marketplace (or place the plugin directory in `~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens`) and add it to your Omarchy bar:
 
 ```bash
-git clone https://github.com/yanntalhouarne/omarchy-nba-lens ~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens
-omarchy plugin enable io.github.yanntalhouarne.nba-lens
+omarchy plugin install io.github.yanntalhouarne.nba-lens
 omarchy bar put io.github.yanntalhouarne.nba-lens --section right
 ```
 
-## Removal
-
-Remove NBALens from your bar, disable the plugin, and optionally delete its local preferences and cached logos:
+To remove NBALens, uninstall via Omarchy and optionally remove its local preferences and cached team logos (`~/.config/omarchy/nba-lens` and `~/.cache/omarchy/nba-lens`):
 
 ```bash
 omarchy bar remove io.github.yanntalhouarne.nba-lens
-omarchy plugin disable io.github.yanntalhouarne.nba-lens
-rm -rf ~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens
-rm -rf ~/.config/omarchy/nba-lens ~/.cache/omarchy/nba-lens
+omarchy plugin remove io.github.yanntalhouarne.nba-lens
 ```
 
 ## Dependencies
