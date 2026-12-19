@@ -26,6 +26,8 @@ BarWidget {
   property var followedTeams: []
   property var myServices: ["league_pass", "youtube_tv", "peacock", "prime"]
   property int nowEpochSec: 0
+  property string logoDir: ""
+  property int logosVersion: 0
   property var liveGames: []
   property var upcomingGames: []
   property var recentGames: []
@@ -95,6 +97,8 @@ BarWidget {
     if (Array.isArray(d.teams)) root.followedTeams = d.teams
     if (Array.isArray(d.myServices)) root.myServices = d.myServices
     if (d.nowEpochSec) root.nowEpochSec = Number(d.nowEpochSec) || 0
+    if (d.logoDir) root.logoDir = String(d.logoDir)
+    if (Number(d.logosReady) > 0 && root.logosVersion === 0) root.logosVersion = 1
     root.liveGames = d.liveGames || []
     root.upcomingGames = d.upcomingGames || []
     root.recentGames = d.recentGames || []
@@ -121,6 +125,7 @@ BarWidget {
     popupOpen = true
     if (!demoMode) {
       if (!configured) setupOpen = true
+      if (logosVersion === 0) ensureLogos()
       refreshSnapshot(false)
     }
   }
@@ -134,6 +139,13 @@ BarWidget {
     statusProc.buf = ""
     statusProc.command = ["python3", "-B", helperPath, "status"]
     statusProc.running = true
+  }
+
+  function ensureLogos() {
+    if (demoMode || logosProc.running) return
+    logosProc.buf = ""
+    logosProc.command = ["python3", "-B", helperPath, "ensure-logos"]
+    logosProc.running = true
   }
 
   function refreshSnapshot(force) {
@@ -186,6 +198,7 @@ BarWidget {
     snapshotWatchdog.stop()
     saveWatchdog.stop()
     if (statusProc.running) statusProc.running = false
+    if (logosProc.running) logosProc.running = false
     if (snapshotProc.running) snapshotProc.running = false
     if (saveProc.running) {
       saveProc.payload = ""
@@ -255,7 +268,33 @@ BarWidget {
             root.configured = Boolean(d.configured)
             if (Array.isArray(d.teams)) root.followedTeams = d.teams
             if (Array.isArray(d.myServices)) root.myServices = d.myServices
+            if (d.logoDir) root.logoDir = String(d.logoDir)
+            var readyCount = Number(d.logosReady) || 0
+            if (readyCount > 0 && root.logosVersion === 0) root.logosVersion = 1
+            if (readyCount < 30) root.ensureLogos()
             if (root.configured) root.refreshSnapshot(false)
+          }
+        } catch (e) {}
+      }
+    }
+  }
+
+  Process {
+    id: logosProc
+    property string buf: ""
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(chunk) { logosProc.buf += chunk }
+    }
+    onExited: function(code) {
+      var raw = logosProc.buf.trim()
+      logosProc.buf = ""
+      if (code === 0 && raw) {
+        try {
+          var d = JSON.parse(raw)
+          if (d && d.ok) {
+            if (d.logoDir) root.logoDir = String(d.logoDir)
+            if (Number(d.logosReady) > 0) root.logosVersion = root.logosVersion + 1
           }
         } catch (e) {}
       }
@@ -457,6 +496,8 @@ BarWidget {
       followedTeams: root.effectiveTeams
       myServices: root.effectiveServices
       nowEpochSec: root.effectiveNowEpoch
+      logoDir: root.logoDir
+      logosVersion: root.logosVersion
       liveGames: root.effectiveLive
       upcomingGames: root.effectiveUpcoming
       recentGames: root.effectiveRecent

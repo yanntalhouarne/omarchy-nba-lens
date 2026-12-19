@@ -1,25 +1,25 @@
 # NBALens
 
-Follow your favorite NBA teams directly from the [Omarchy](https://omarchy.org) top bar — live scores, upcoming schedules, inline streaming logos (**NBA League Pass**, **YouTube TV**, **Peacock**, **Prime Video**, **ESPN**, **ABC**, **NBC**, **NBA TV**, **Hulu + Live TV**, **Fubo**, **Sling TV**, **DAZN**, and regional broadcasts), and a 1-click watch launcher.
+Follow your favorite NBA teams directly from the [Omarchy](https://omarchy.org) top bar — official NBA team logos, live scores, upcoming schedules, past games with 1-click YouTube highlights, inline streaming logos (**NBA League Pass**, **YouTube TV**, **Peacock**, **Prime Video**, **ESPN**, **ABC**, **NBC**, **NBA TV**, **Hulu + Live TV**, **Fubo**, **Sling TV**, **DAZN**, and regional broadcasts), and direct-to-game streaming links.
 
 ![NBALens preview](preview.png)
 
 ## Features
 
-- **Follow 1 or multiple NBA teams (up to 8):** Pick any teams from the Western and Eastern Conferences in a color-coded team picker (`Teams & Services` drawer, with a `← Back` button and always-visible tabs).
-- **Live & Upcoming Games (`Games` tab):** Shows live scores, quarter/clock, local tip-off dates and times, venue, and **inline vector logos** of the streaming/TV services carrying each game.
-- **Click any game to watch:** Clicking a game expands a **Watch Service Picker** showing every available service carrying that broadcast — click **NBA League Pass**, **YouTube TV**, **Peacock**, **Prime Video**, **ESPN**, **Hulu + Live TV**, **Fubo**, **Sling TV**, **DAZN**, or regional stream to open the official webpage in your browser.
+- **Follow 1 or multiple NBA teams (up to 8):** Pick any teams from the Western and Eastern Conferences with **official NBA team logos** cached locally (`Teams & Services` drawer, with a `← Back` button and always-visible tabs).
+- **Live & Upcoming Games (`Games` tab):** Shows team logos, live scores, quarter/clock, local tip-off dates and times, venue, and **inline vector logos** of the streaming/TV services carrying each game.
+- **Direct-to-game watch launcher:** Clicking any game expands a **Watch Service Picker** — **NBA League Pass** opens the exact game player (`nba.com/game/{away}-vs-{home}-{gameId}?watch`), and **Prime Video**, **Peacock**, **ESPN**, **ABC**, **DAZN**, and regional streams open exact per-game broadcast deep links whenever published by the NBA schedule feed (with official service-hub fallback and **YouTube TV**).
 - **Star your subscriptions (`My Streaming Services`):** Toggle which streaming services you already pay for so they are highlighted on every game row and sorted first in the watch picker.
-- **Recent Results (`Results` tab) & Spoiler-Free Mode:** View recent W/L results for your teams, or turn on `spoilerFree` in settings to hide scores until you click to reveal them.
+- **Past Games (`Past` tab) & 1-Click YouTube Highlights:** Browse recent completed games with W/L badges, an inline red **`▶ Highlights`** button next to every game (opens YouTube full-game highlights), and expandable **League Pass Replay** (direct game URL) & **ESPN Box Score** links. Turn on `spoilerFree` in settings to hide scores until clicked.
 - **Today Around the NBA (`League` tab):** Browse today's entire league slate with live scores, broadcast logos, and click-to-watch launching.
 - **Compact Icon or Live Pill in the Bar:** Toggle inline between a minimal basketball icon (tinted orange during live games) and a live score / next matchup pill.
 - **Zero API keys required & 7 built-in languages:** English, Danish, German, Spanish, French, Japanese, and Brazilian Portuguese.
 
 ## Security & Privacy
 
-- **Fixed HTTPS read-only data source:** Fetches public NBA JSON strictly from `https://site.api.espn.com` (refuses HTTP, redirects, and arbitrary hosts; enforces strict system CA TLS verification, 10s wall-clock deadlines, and a 2 MiB response size cap).
-- **Strict watch URL allowlist:** Clicking a streaming service only launches verified `https://` official streaming domains (`nba.com`, `tv.youtube.com`, `peacocktv.com`, `amazon.com`, `espn.com`, `abc.com`, `nbcsports.com`, `hulu.com`, `fubo.tv`, `watch.sling.com`, `dazn.com`, and official RSN hosts).
-- **Zero remote image loads:** All streaming service logos and team badges are rendered locally with QML `Canvas` / vector primitives, and every text sink uses `PlainText` with markup neutralization on tooltips.
+- **Fixed HTTPS read-only data sources:** Fetches public NBA JSON strictly from `https://site.api.espn.com` and `https://cdn.nba.com` (refuses HTTP, redirects, and arbitrary hosts; enforces strict system CA TLS verification, wall-clock deadlines, and bounded response/gzip-decompression caps).
+- **Strict watch URL allowlist:** Clicking any streaming or highlights button only launches verified `https://` official domains (`nba.com`, `youtube.com`, `tv.youtube.com`, `peacocktv.com`, `peacocktv.app.link`, `amazon.com`, `primevideo.com`, `espn.com`, `espn.smart.link`, `abc.com`, `nbc.com`, `nbcsports.com`, `hulu.com`, `fubo.tv`, `watch.sling.com`, `dazn.com`, and official RSN hosts).
+- **Local verified logo cache:** Team PNG logos are fetched once from a fixed 30-team table on `https://a.espncdn.com`, verified against PNG magic bytes and a 256 KiB size cap, cached privately (`0600`) in `~/.cache/omarchy/nba-lens/logos/`, and fall back automatically to local color-coded badges when offline. Streaming service icons are drawn locally with QML `Canvas`, and every text sink uses `PlainText` with markup neutralization on tooltips.
 - **Private atomic local storage:** Followed teams and streaming preferences are stored atomically (`0600`) in `~/.config/omarchy/nba-lens/config.json`.
 
 ## Installation

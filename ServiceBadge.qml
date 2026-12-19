@@ -32,7 +32,8 @@ Rectangle {
 
   color: {
     if (compact) {
-      if (isOwned) return Qt.rgba(brandBg.r, brandBg.g, brandBg.b, 0.90)
+      if (isOwned) return Qt.rgba(brandBg.r, brandBg.g, brandBg.b, ma.containsMouse ? 1.0 : 0.90)
+      if (ma.containsMouse) return Qt.rgba(themeAccent.r, themeAccent.g, themeAccent.b, 0.16)
       return Qt.rgba(themeFg.r, themeFg.g, themeFg.b, 0.08)
     }
     if (ma.containsMouse) return Qt.rgba(themeAccent.r, themeAccent.g, themeAccent.b, 0.16)
@@ -42,6 +43,7 @@ Rectangle {
   border.width: Style.spacing.hairline
   border.color: {
     if (compact) {
+      if (ma.containsMouse) return isOwned ? "#ffffff" : themeAccent
       if (isOwned) return Qt.rgba(themeAccent.r, themeAccent.g, themeAccent.b, 0.65)
       return Qt.rgba(themeFg.r, themeFg.g, themeFg.b, 0.16)
     }
@@ -83,7 +85,7 @@ Rectangle {
           ctx.closePath()
         }
 
-        if (serviceId === "youtube_tv") {
+        if (serviceId === "youtube_tv" || serviceId === "youtube") {
           // Iconic red rounded screen with white play triangle
           roundRect(0.5, 1.5, w - 1, h - 3, 3.5)
           ctx.fillStyle = "#e11d48"

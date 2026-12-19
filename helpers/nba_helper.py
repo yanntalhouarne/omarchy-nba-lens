@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""NBALens hardened NBA schedule, live score, and broadcast helper.
+"""NBALens hardened NBA schedule, live score, direct deep-link, and logo helper.
 
-Fetches public read-only NBA JSON strictly over HTTPS from fixed host
-https://site.api.espn.com (no redirects, wall-clock bounded reads, response
-size capped at 2 MiB) and stores followed teams / streaming service
-preferences atomically in ~/.config/omarchy/nba-lens/config.json.
+Fetches public read-only NBA JSON strictly over HTTPS from fixed origins:
+  - https://site.api.espn.com (live scoreboard & team schedules)
+  - https://cdn.nba.com       (official NBA gameIds & per-game broadcast deep-links)
+  - https://a.espncdn.com     (hardcoded 30-team transparent PNG logos cached locally)
+
+All network reads enforce TLS verification, refuse redirects, bound response
+sizes and wall-clock deadlines, and store config atomically with 0600 perms.
 """
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import json
 import os
+import re
 import ssl
 import stat
 import sys
@@ -21,16 +26,24 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from typing import Any
 
 ESPN_HOST = "site.api.espn.com"
 ESPN_BASE = f"https://{ESPN_HOST}/apis/site/v2/sports/basketball/nba"
+NBA_CDN_HOST = "cdn.nba.com"
+NBA_SCHEDULE_URL = f"https://{NBA_CDN_HOST}/static/json/staticData/scheduleLeagueV2_1.json"
+LOGO_CDN_HOST = "a.espncdn.com"
+
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_DECOMPRESSED_BYTES = 12 * 1024 * 1024
+MAX_LOGO_BYTES = 256 * 1024
 MAX_CONFIG_BYTES = 16 * 1024
 MAX_FOLLOWED_TEAMS = 8
 SCHEDULE_CACHE_TTL_SEC = 120
+NBA_INDEX_CACHE_TTL_SEC = 600
 REQUEST_TIMEOUT_SEC = 8.0
-WALL_DEADLINE_SEC = 10.0
+WALL_DEADLINE_SEC = 12.0
 
 TEAM_ESPN_IDS: dict[str, int] = {
     "ATL": 1,  "BOS": 2,  "BKN": 17, "CHA": 30, "CHI": 4,
@@ -39,6 +52,15 @@ TEAM_ESPN_IDS: dict[str, int] = {
     "MIA": 14, "MIL": 15, "MIN": 16, "NOP": 3,  "NYK": 18,
     "OKC": 25, "ORL": 19, "PHI": 20, "PHX": 21, "POR": 22,
     "SAC": 23, "SAS": 24, "TOR": 28, "UTA": 26, "WAS": 27,
+}
+
+TEAM_LOGO_SLUGS: dict[str, str] = {
+    "ATL": "atl", "BOS": "bos", "BKN": "bkn", "CHA": "cha", "CHI": "chi",
+    "CLE": "cle", "DAL": "dal", "DEN": "den", "DET": "det", "GSW": "gs",
+    "HOU": "hou", "IND": "ind", "LAC": "lac", "LAL": "lal", "MEM": "mem",
+    "MIA": "mia", "MIL": "mil", "MIN": "min", "NOP": "no",  "NYK": "ny",
+    "OKC": "okc", "ORL": "orl", "PHI": "phi", "PHX": "phx", "POR": "por",
+    "SAC": "sac", "SAS": "sa",  "TOR": "tor", "UTA": "utah", "WAS": "wsh",
 }
 
 ESPN_ABBR_TO_CODE: dict[str, str] = {
@@ -64,6 +86,47 @@ ALLOWED_SERVICES: set[str] = {
 
 DEFAULT_SERVICES: list[str] = ["league_pass", "youtube_tv", "peacock", "prime"]
 
+ALLOWED_DEEPLINK_HOSTS: set[str] = {
+    "www.nba.com",
+    "nba.com",
+    "tv.youtube.com",
+    "www.peacocktv.com",
+    "peacocktv.com",
+    "peacocktv.app.link",
+    "www.amazon.com",
+    "amazon.com",
+    "www.espn.com",
+    "espn.com",
+    "espn.smart.link",
+    "abc.com",
+    "www.abc.com",
+    "www.nbc.com",
+    "www.nbcsports.com",
+    "nbcsports.com",
+    "www.hulu.com",
+    "hulu.com",
+    "www.fubo.tv",
+    "fubo.tv",
+    "watch.sling.com",
+    "www.dazn.com",
+    "dazn.com",
+    "spectrumsportsnet.com",
+    "www.spectrumsportsnet.com",
+    "fanduelsportsnetwork.com",
+    "www.fanduelsportsnetwork.com",
+    "www.gothamsports.com",
+    "gothamsports.com",
+    "www.monumentalsportsnetwork.com",
+    "www.mavs.com",
+    "www.chsn.com",
+    "www.altitudeplus.com",
+    "www.azfamilysports.com",
+    "www.schnplus.com",
+}
+
+_UNSAFE_URL_RE = re.compile(r"[\x00-\x1f\x7f\s\"'<>`\\;|$]")
+_GAME_ID_RE = re.compile(r"^[0-9]{8,12}$")
+
 
 def _trunc(val: Any, limit: int = 80) -> str:
     s = " ".join(str(val if val is not None else "").split())
@@ -76,6 +139,19 @@ def _norm_code(raw: Any) -> str:
     s = str(raw or "").strip().upper()
     s = ESPN_ABBR_TO_CODE.get(s, s)
     return s if s in TEAM_ESPN_IDS else ""
+
+
+def _sanitize_deeplink(raw_url: Any) -> str:
+    s = str(raw_url or "").strip()
+    if not s or len(s) > 420 or _UNSAFE_URL_RE.search(s):
+        return ""
+    parsed = urllib.parse.urlparse(s)
+    if parsed.scheme != "https":
+        return ""
+    host = (parsed.hostname or "").lower()
+    if host not in ALLOWED_DEEPLINK_HOSTS:
+        return ""
+    return s
 
 
 def _config_dir() -> str:
@@ -92,12 +168,14 @@ def _cache_dir() -> str:
     return os.path.join(base, "omarchy", "nba-lens")
 
 
+def _logos_dir() -> str:
+    return os.path.join(_cache_dir(), "logos")
+
+
 def _open_private_read(path: str, max_bytes: int) -> bytes | None:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
-    except FileNotFoundError:
-        return None
     except OSError:
         return None
     try:
@@ -207,9 +285,15 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, "Redirects refused", headers, fp)
 
 
-def fetch_espn_json(url: str, *, allow_test_host: str | None = None, ssl_ctx: ssl.SSLContext | None = None) -> dict[str, Any]:
+def _fetch_https_bytes(
+    url: str,
+    allowed_host: str,
+    *,
+    max_bytes: int = MAX_RESPONSE_BYTES,
+    extra_headers: dict[str, str] | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> tuple[bytes, dict[str, str]]:
     parsed = urllib.parse.urlparse(url)
-    allowed_host = allow_test_host or ESPN_HOST
     if parsed.scheme != "https" or (parsed.hostname or "").lower() != allowed_host.lower():
         raise ValueError(f"Refused URL outside fixed HTTPS origin: {url}")
 
@@ -218,35 +302,271 @@ def fetch_espn_json(url: str, *, allow_test_host: str | None = None, ssl_ctx: ss
         urllib.request.HTTPSHandler(context=ctx),
         _NoRedirectHandler(),
     )
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "NBALens/1.0 (+https://github.com/yanntalhouarne/omarchy-nba-lens)",
-            "Accept": "application/json",
-        },
-        method="GET",
-    )
+    headers = {"User-Agent": "NBALens/1.0 (+https://github.com/yanntalhouarne/omarchy-nba-lens)"}
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, headers=headers, method="GET")
 
     deadline = time.monotonic() + WALL_DEADLINE_SEC
     buf = bytearray()
     with opener.open(req, timeout=REQUEST_TIMEOUT_SEC) as resp:
+        resp_headers = {k.lower(): v for k, v in resp.headers.items()}
         while True:
             if time.monotonic() > deadline:
                 raise TimeoutError("Response exceeded wall-clock deadline")
-            remaining = MAX_RESPONSE_BYTES - len(buf)
+            remaining = max_bytes - len(buf)
             if remaining <= 0:
                 raise ValueError("Response exceeded size cap")
             chunk = resp.read1(min(65536, remaining + 1)) if hasattr(resp, "read1") else resp.read(min(65536, remaining + 1))
             if not chunk:
                 break
             buf.extend(chunk)
-            if len(buf) > MAX_RESPONSE_BYTES:
+            if len(buf) > max_bytes:
                 raise ValueError("Response exceeded size cap")
+    return bytes(buf), resp_headers
 
-    obj = json.loads(buf.decode("utf-8"))
+
+def _safe_decompress_gzip(raw: bytes, max_out: int = MAX_DECOMPRESSED_BYTES) -> bytes:
+    decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = decomp.decompress(raw, max_out + 1)
+    if len(out) > max_out or decomp.unconsumed_tail:
+        raise ValueError("Decompressed response exceeded size cap")
+    tail = decomp.flush(max_out - len(out) + 1)
+    if len(out) + len(tail) > max_out:
+        raise ValueError("Decompressed response exceeded size cap")
+    return out + tail
+
+
+def fetch_espn_json(url: str, *, allow_test_host: str | None = None, ssl_ctx: ssl.SSLContext | None = None) -> dict[str, Any]:
+    raw, _ = _fetch_https_bytes(
+        url,
+        allow_test_host or ESPN_HOST,
+        max_bytes=MAX_RESPONSE_BYTES,
+        extra_headers={"Accept": "application/json"},
+        ssl_ctx=ssl_ctx,
+    )
+    obj = json.loads(raw.decode("utf-8"))
     if not isinstance(obj, dict):
         raise ValueError("Expected JSON object from ESPN API")
     return obj
+
+
+def _classify_broadcaster_key(display: str) -> str:
+    low = display.lower()
+    if "prime" in low or "amazon" in low:
+        return "prime"
+    if "peacock" in low or "pck-" in low:
+        return "peacock"
+    if "espn" in low:
+        return "espn"
+    if low == "abc" or "abc" in low.split():
+        return "abc"
+    if "nbc" in low:
+        return "nbc"
+    if "nba tv" in low or "nbatv" in low:
+        return "nbatv"
+    if "dazn" in low:
+        return "dazn"
+    if "spectrum" in low:
+        return "spectrum"
+    if "fanduel" in low or "bally" in low:
+        return "fanduel"
+    if "msg" in low or "yes" in low or "gotham" in low:
+        return "gotham"
+    if "mnmt" in low or "monumental" in low:
+        return "mnmt"
+    if "suns" in low or "azfs" in low:
+        return "suns"
+    if "jazz" in low:
+        return "jazz"
+    if "mavs" in low:
+        return "mavs"
+    if "blazer" in low:
+        return "blazers"
+    if "clipper" in low:
+        return "clippers"
+    return "regional"
+
+
+def build_nba_deeplink_index(raw_sched: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    index: dict[str, dict[str, Any]] = {}
+    dates = (raw_sched.get("leagueSchedule") or {}).get("gameDates") or []
+    for gd in dates:
+        if not isinstance(gd, dict):
+            continue
+        for g in gd.get("games") or []:
+            if not isinstance(g, dict):
+                continue
+            gid = str(g.get("gameId") or "").strip()
+            if not _GAME_ID_RE.match(gid):
+                continue
+            away = _norm_code((g.get("awayTeam") or {}).get("teamTricode"))
+            home = _norm_code((g.get("homeTeam") or {}).get("teamTricode"))
+            if not away or not home:
+                continue
+            ep = _parse_iso_epoch(g.get("gameDateTimeUTC") or g.get("gameTimeUTC"))
+            if ep <= 0:
+                continue
+            day_idx = ep // 86400
+
+            vlinks: dict[str, str] = {}
+            bc = g.get("broadcasters") if isinstance(g.get("broadcasters"), dict) else {}
+            for grp in (
+                "nationalOttBroadcasters",
+                "nationalTvBroadcasters",
+                "homeOttBroadcasters",
+                "awayOttBroadcasters",
+                "homeTvBroadcasters",
+                "awayTvBroadcasters",
+            ):
+                for b in bc.get(grp) or []:
+                    if not isinstance(b, dict):
+                        continue
+                    disp = str(b.get("broadcasterDisplay") or "")
+                    safe = _sanitize_deeplink(b.get("broadcasterVideoLink"))
+                    if not safe:
+                        continue
+                    key = _classify_broadcaster_key(disp)
+                    if key not in vlinks:
+                        vlinks[key] = safe
+
+            entry = {"nbaGameId": gid, "videoLinks": vlinks}
+            index[f"{away}:{home}:{day_idx}"] = entry
+    return index
+
+
+def _load_nba_deeplink_index(
+    force: bool,
+    *,
+    nba_schedule_url: str | None = None,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> dict[str, dict[str, Any]]:
+    cache_path = os.path.join(_cache_dir(), "nba_index.json")
+    if not force:
+        try:
+            st = os.stat(cache_path)
+            if (time.time() - st.st_mtime) < NBA_INDEX_CACHE_TTL_SEC:
+                raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
+                if raw:
+                    obj = json.loads(raw.decode("utf-8"))
+                    if isinstance(obj, dict):
+                        return obj
+        except Exception:
+            pass
+
+    target_url = nba_schedule_url or NBA_SCHEDULE_URL
+    host = allow_test_host or NBA_CDN_HOST
+    try:
+        raw, resp_headers = _fetch_https_bytes(
+            target_url,
+            host,
+            max_bytes=MAX_RESPONSE_BYTES,
+            extra_headers={
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+                "Referer": "https://www.nba.com/",
+                "Accept": "application/json",
+                "Accept-Encoding": "gzip",
+            },
+            ssl_ctx=ssl_ctx,
+        )
+        if resp_headers.get("content-encoding", "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
+            raw = _safe_decompress_gzip(raw)
+        sched = json.loads(raw.decode("utf-8"))
+        if not isinstance(sched, dict):
+            return {}
+        idx = build_nba_deeplink_index(sched)
+        try:
+            _write_private_atomic(cache_path, json.dumps(idx).encode("utf-8"))
+        except OSError:
+            pass
+        return idx
+    except Exception:
+        # Best-effort fallback to any stale cached index if NBA CDN is momentarily unreachable.
+        raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
+        if raw:
+            try:
+                obj = json.loads(raw.decode("utf-8"))
+                if isinstance(obj, dict):
+                    return obj
+            except Exception:
+                pass
+        return {}
+
+
+def _count_cached_logos() -> tuple[str, int]:
+    ldir = _logos_dir()
+    ready = 0
+    for code in TEAM_ESPN_IDS:
+        p = os.path.join(ldir, f"{code}.png")
+        try:
+            st = os.stat(p)
+            if stat.S_ISREG(st.st_mode) and st.st_size > 100:
+                ready += 1
+        except OSError:
+            pass
+    return ldir, ready
+
+
+def ensure_team_logos(
+    team_codes: list[str],
+    *,
+    logo_base_url: str | None = None,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> tuple[str, int]:
+    ldir = _logos_dir()
+    os.makedirs(ldir, mode=0o700, exist_ok=True)
+    missing: list[str] = []
+    ready = 0
+    unique_codes: list[str] = []
+    for raw in team_codes:
+        c = _norm_code(raw)
+        if c and c not in unique_codes:
+            unique_codes.append(c)
+
+    for c in unique_codes:
+        p = os.path.join(ldir, f"{c}.png")
+        try:
+            st = os.stat(p)
+            if stat.S_ISREG(st.st_mode) and st.st_size > 100:
+                ready += 1
+                continue
+        except OSError:
+            pass
+        missing.append(c)
+
+    if not missing:
+        return ldir, ready
+
+    base = (logo_base_url or f"https://{LOGO_CDN_HOST}/i/teamlogos/nba/500").rstrip("/")
+    host = allow_test_host or LOGO_CDN_HOST
+
+    def _download_one(code: str) -> bool:
+        slug = TEAM_LOGO_SLUGS.get(code)
+        if not slug:
+            return False
+        url = f"{base}/{slug}.png"
+        try:
+            raw, _ = _fetch_https_bytes(
+                url,
+                host,
+                max_bytes=MAX_LOGO_BYTES,
+                extra_headers={"Accept": "image/png"},
+                ssl_ctx=ssl_ctx,
+            )
+            if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+                return False
+            _write_private_atomic(os.path.join(ldir, f"{code}.png"), raw)
+            return True
+        except Exception:
+            return False
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        for ok in pool.map(_download_one, missing):
+            if ok:
+                ready += 1
+    return ldir, ready
 
 
 def _parse_iso_epoch(raw: Any) -> int:
@@ -301,8 +621,6 @@ def _extract_broadcasts(comp: dict[str, Any]) -> list[dict[str, str]]:
         seen.add(key)
         out.append({"name": clean_name, "market": clean_market, "type": clean_type})
 
-    # Schedule endpoint: broadcasts[{market:{type}, type:{shortName}, media:{shortName}}]
-    # Scoreboard endpoint: broadcasts[{market:"national", names:["Prime Video"]}] + geoBroadcasts[...]
     for g in comp.get("geoBroadcasts") or []:
         if not isinstance(g, dict):
             continue
@@ -391,6 +709,9 @@ def parse_event(ev: dict[str, Any]) -> dict[str, Any] | None:
 
     return {
         "id": gid,
+        "espnId": gid,
+        "nbaGameId": "",
+        "videoLinks": {},
         "epochSec": epoch,
         "state": state,
         "statusText": status_text,
@@ -399,6 +720,27 @@ def parse_event(ev: dict[str, Any]) -> dict[str, Any] | None:
         "away": side(away_raw),
         "broadcasts": _extract_broadcasts(comp),
     }
+
+
+def _enrich_game(g: dict[str, Any], nba_index: dict[str, dict[str, Any]]) -> None:
+    if not nba_index:
+        return
+    away = _norm_code((g.get("away") or {}).get("abbr"))
+    home = _norm_code((g.get("home") or {}).get("abbr"))
+    ep = int(g.get("epochSec") or 0)
+    if not away or not home or ep <= 0:
+        return
+    day_idx = ep // 86400
+    hit = (
+        nba_index.get(f"{away}:{home}:{day_idx}")
+        or nba_index.get(f"{away}:{home}:{day_idx - 1}")
+        or nba_index.get(f"{away}:{home}:{day_idx + 1}")
+    )
+    if hit:
+        g["nbaGameId"] = str(hit.get("nbaGameId") or "")
+        vlinks = hit.get("videoLinks")
+        if isinstance(vlinks, dict):
+            g["videoLinks"] = vlinks
 
 
 def _load_team_schedule_cached(team_code: str, force: bool, base_url: str, *, allow_test_host: str | None = None, ssl_ctx: ssl.SSLContext | None = None) -> dict[str, Any]:
@@ -438,20 +780,30 @@ def build_snapshot(
     *,
     force: bool = False,
     base_url: str = ESPN_BASE,
+    nba_schedule_url: str | None = None,
+    logo_base_url: str | None = None,
     allow_test_host: str | None = None,
     ssl_ctx: ssl.SSLContext | None = None,
+    fetch_logos: bool = True,
 ) -> dict[str, Any]:
     now_epoch = int(time.time())
     teams: list[str] = list(cfg.get("teams") or [])
     my_services: list[str] = list(cfg.get("myServices") or [])
 
-    # Always fetch today's NBA scoreboard (fast, ~240 KB) for live scores & League tab.
     sb_data = fetch_espn_json(f"{base_url}/scoreboard", allow_test_host=allow_test_host, ssl_ctx=ssl_ctx)
+    nba_index = _load_nba_deeplink_index(
+        force=force,
+        nba_schedule_url=nba_schedule_url,
+        allow_test_host=allow_test_host,
+        ssl_ctx=ssl_ctx,
+    )
+
     league_games: list[dict[str, Any]] = []
     live_by_id: dict[str, dict[str, Any]] = {}
     for ev in sb_data.get("events") or []:
         g = parse_event(ev)
         if g:
+            _enrich_game(g, nba_index)
             league_games.append(g)
             if g["id"]:
                 live_by_id[g["id"]] = g
@@ -481,6 +833,7 @@ def build_snapshot(
                     team_games_by_id[gid].get("broadcasts") or [], g.get("broadcasts") or []
                 )
             else:
+                _enrich_game(g, nba_index)
                 team_games_by_id[gid] = g
 
     live_games: list[dict[str, Any]] = []
@@ -491,7 +844,6 @@ def build_snapshot(
         if g["state"] == "in":
             live_games.append(g)
         elif g["state"] == "pre":
-            # Keep upcoming games from 3h ago onward (handles slightly delayed tip-offs).
             if g["epochSec"] == 0 or g["epochSec"] >= now_epoch - 10800:
                 upcoming_games.append(g)
         elif g["state"] == "post":
@@ -501,16 +853,34 @@ def build_snapshot(
     upcoming_games.sort(key=lambda g: g["epochSec"])
     recent_games.sort(key=lambda g: g["epochSec"], reverse=True)
 
+    live_slice = live_games[:12]
+    upcoming_slice = upcoming_games[:20]
+    recent_slice = recent_games[:16]
+    league_slice = league_games[:20]
+
+    # Cache all 30 team logos lazily on first snapshot (takes ~0.3s once, then 0ms forever).
+    logo_dir = _logos_dir()
+    logos_ready = 0
+    if fetch_logos:
+        logo_dir, logos_ready = ensure_team_logos(
+            list(TEAM_ESPN_IDS.keys()),
+            logo_base_url=logo_base_url,
+            allow_test_host=allow_test_host,
+            ssl_ctx=ssl_ctx,
+        )
+
     return {
         "ok": True,
         "configured": len(teams) > 0,
         "teams": teams,
         "myServices": my_services,
         "nowEpochSec": now_epoch,
-        "liveGames": live_games[:12],
-        "upcomingGames": upcoming_games[:20],
-        "recentGames": recent_games[:16],
-        "leagueGames": league_games[:20],
+        "logoDir": logo_dir,
+        "logosReady": logos_ready,
+        "liveGames": live_slice,
+        "upcomingGames": upcoming_slice,
+        "recentGames": recent_slice,
+        "leagueGames": league_slice,
     }
 
 
@@ -519,6 +889,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     sub.add_parser("save-config")
+    sub.add_parser("ensure-logos")
     snap_p = sub.add_parser("snapshot")
     snap_p.add_argument("--force", action="store_true")
 
@@ -526,12 +897,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "status":
             cfg = load_config()
+            ldir, ready = _count_cached_logos()
             print(json.dumps({
                 "ok": True,
                 "configured": len(cfg["teams"]) > 0,
                 "teams": cfg["teams"],
                 "myServices": cfg["myServices"],
+                "logoDir": ldir,
+                "logosReady": ready,
             }))
+            return 0
+
+        if args.cmd == "ensure-logos":
+            ldir, ready = ensure_team_logos(list(TEAM_ESPN_IDS.keys()))
+            print(json.dumps({"ok": True, "logoDir": ldir, "logosReady": ready}))
             return 0
 
         if args.cmd == "save-config":
@@ -553,6 +932,7 @@ def main(argv: list[str] | None = None) -> int:
                 "configured": len(cfg["teams"]) > 0,
                 "teams": cfg["teams"],
                 "myServices": cfg["myServices"],
+                "logoDir": _logos_dir(),
             }))
             return 0
 

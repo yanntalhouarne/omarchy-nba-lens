@@ -8,7 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const src = fs.readFileSync(path.join(__dirname, "..", "NbaModel.js"), "utf8")
   .replace(/^\.pragma library\s*/m, "")
 
-const ctx = { Date, Math, Number, String, Boolean, Array, Object, RegExp }
+const ctx = { Date, Math, Number, String, Boolean, Array, Object, RegExp, encodeURIComponent }
 vm.createContext(ctx)
 vm.runInContext(src, ctx)
 
@@ -25,14 +25,32 @@ assert.equal(ctx.normalizeTeamCode("WSH"), "WAS")
 assert.equal(ctx.normalizeTeamCode("13"), "LAL")
 assert.equal(ctx.normalizeTeamCode("INVALID"), "")
 
-// 2. Prime Video exclusive maps cleanly to Prime Video.
-const primeOpts = ctx.resolveWatchOptions([{ name: "Prime Video", market: "National", type: "Streaming" }], ["prime"])
+// 2. Direct-to-game League Pass deep-link when nbaGameId is present!
+const lpGame = {
+  nbaGameId: "0022600404",
+  away: { abbr: "SAC", name: "Kings" },
+  home: { abbr: "MIA", name: "Heat" },
+  videoLinks: {}
+}
+const lpOpts = ctx.resolveWatchOptions([{ name: "NBA League Pass", market: "Away", type: "Subscription Package" }], ["league_pass"], lpGame)
+assert.equal(lpOpts[0].id, "league_pass")
+assert.equal(lpOpts[0].direct, true)
+assert.equal(lpOpts[0].url, "https://www.nba.com/game/sac-vs-mia-0022600404?watch")
+
+// 3. Direct Prime Video & Peacock per-game videoLinks override hub URLs.
+const primeGame = {
+  nbaGameId: "0022600405",
+  away: { abbr: "GSW", name: "Warriors" },
+  home: { abbr: "SAS", name: "Spurs" },
+  videoLinks: { prime: "https://www.amazon.com/gp/video/detail/amzn1.dv.gti.28df8180-817f-444c-bff6-937fbda99d46" }
+}
+const primeOpts = ctx.resolveWatchOptions([{ name: "Prime Video", market: "National", type: "Streaming" }], ["prime"], primeGame)
 assert.equal(primeOpts.length, 1)
 assert.equal(primeOpts[0].id, "prime")
-assert.equal(primeOpts[0].owned, true)
-assert.equal(primeOpts[0].url, "https://www.amazon.com/gp/video/sports")
+assert.equal(primeOpts[0].direct, true)
+assert.equal(primeOpts[0].url, primeGame.videoLinks.prime)
 
-// 3. NBC maps to Peacock + NBC + YouTube TV + Fubo + Hulu, prioritizing user's owned services first.
+// 4. NBC maps to Peacock + NBC + YouTube TV + Fubo + Hulu, prioritizing user's owned services first.
 const nbcOpts = ctx.resolveWatchOptions([{ name: "NBC", market: "National", type: "TV" }], ["youtube_tv", "peacock"])
 const nbcIds = nbcOpts.map(o => o.id)
 assert.ok(nbcIds.includes("peacock"))
@@ -41,28 +59,40 @@ assert.ok(nbcIds.includes("nbc"))
 assert.equal(nbcOpts[0].owned, true)
 assert.equal(nbcOpts[1].owned, true)
 
-// 4. ESPN + Radio ignores Radio and exposes ESPN + YouTube TV + Hulu + Sling + Fubo.
+// 5. Radio is filtered out, ESPN gets direct game URL from espnId when available.
 const espnOpts = ctx.resolveWatchOptions([
   { name: "ERADM", market: "National", type: "Radio" },
   { name: "ESPN", market: "National", type: "TV" }
-], ["youtube_tv"])
+], ["youtube_tv"], { espnId: "401910148" })
 assert.equal(espnOpts[0].id, "youtube_tv")
-assert.ok(espnOpts.some(o => o.id === "espn"))
+const espnEntry = espnOpts.find(o => o.id === "espn")
+assert.ok(espnEntry)
+assert.equal(espnEntry.url, "https://www.espn.com/nba/game/_/gameId/401910148")
 assert.ok(!espnOpts.some(o => o.name.includes("ERADM")))
 
-// 5. Regional RSN + DAZN always includes out-of-market NBA League Pass.
-const rsnOpts = ctx.resolveWatchOptions([{ name: "DAZN SAS", market: "Home", type: "Streaming" }], ["league_pass"])
-assert.equal(rsnOpts[0].id, "league_pass")
-assert.ok(rsnOpts.some(o => o.id === "dazn"))
+// 6. YouTube Highlights URL & Past game replay/box-score options.
+const pastGame = {
+  id: "401910110",
+  espnId: "401910110",
+  nbaGameId: "0022600370",
+  epochSec: 1797480000,
+  away: { abbr: "PHX", name: "Suns", score: 111 },
+  home: { abbr: "LAL", name: "Lakers", score: 118 }
+}
+const ytUrl = ctx.buildYoutubeHighlightsUrl(pastGame)
+assert.ok(ytUrl.startsWith("https://www.youtube.com/results?search_query=NBA+Full+Game+Highlights+Suns+vs+Lakers+"))
+const pastOpts = ctx.buildPastWatchOptions(pastGame, ["league_pass"])
+assert.equal(pastOpts[0].id, "youtube")
+assert.equal(pastOpts[0].url, ytUrl)
+assert.equal(pastOpts[1].id, "league_pass")
+assert.equal(pastOpts[1].url, "https://www.nba.com/game/phx-vs-lal-0022600370?watch")
+assert.equal(pastOpts[2].id, "espn")
+assert.equal(pastOpts[2].url, "https://www.espn.com/nba/boxscore/_/gameId/401910110")
 
-// 6. Empty broadcasts falls back cleanly to NBA League Pass / TBD.
-const emptyOpts = ctx.resolveWatchOptions([], [])
-assert.equal(emptyOpts.length, 1)
-assert.equal(emptyOpts[0].id, "league_pass")
-
-// 7. Strict HTTPS watch URL allowlist rejects unsafe schemes and unknown domains.
+// 7. Strict HTTPS watch URL allowlist rejects unsafe schemes, shell chars, and unknown domains.
 assert.equal(ctx.sanitizeWatchUrl("https://tv.youtube.com/"), "https://tv.youtube.com/")
-assert.equal(ctx.sanitizeWatchUrl("https://www.peacocktv.com/sports/nba"), "https://www.peacocktv.com/sports/nba")
+assert.equal(ctx.sanitizeWatchUrl("https://www.youtube.com/results?search_query=NBA+Heat+vs+Knicks"), "https://www.youtube.com/results?search_query=NBA+Heat+vs+Knicks")
+assert.equal(ctx.sanitizeWatchUrl("https://www.nba.com/game/sac-vs-mia-0022600404?watch"), "https://www.nba.com/game/sac-vs-mia-0022600404?watch")
 assert.equal(ctx.sanitizeWatchUrl("http://tv.youtube.com/"), "")
 assert.equal(ctx.sanitizeWatchUrl("javascript:alert(1)"), "")
 assert.equal(ctx.sanitizeWatchUrl("file:///etc/passwd"), "")

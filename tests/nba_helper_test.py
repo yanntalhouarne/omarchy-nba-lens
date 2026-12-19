@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Unit tests for NBALens helper (config safety, ESPN parsing, live merge, HTTPS checks)."""
+"""Unit tests for NBALens helper (config safety, ESPN + NBA CDN deep-links, logo cache, HTTPS checks)."""
 
 from __future__ import annotations
 
+import gzip
 import http.server
 import json
 import os
@@ -18,6 +19,16 @@ import unittest
 HELPER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "helpers"))
 sys.path.insert(0, HELPER_DIR)
 import nba_helper  # noqa: E402
+
+
+# Minimal valid 1x1 PNG (>100 bytes padded with tEXt chunk) for logo cache verification.
+MINIMAL_PNG = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+    b"\x00\x00\x00\x0bIDATx\x9cc\x60\x00\x00\x00\x02\x00\x01\xe2!\xbc3"
+    + b"\x00" * 96
+    + b"\x00\x00\x00\x00IEND\xaeB`\x82"
+)
 
 
 def _make_self_signed_cert(tmp_dir: str) -> tuple[str, str]:
@@ -61,7 +72,6 @@ class NbaHelperTests(unittest.TestCase):
             ["lal", "SA", "INVALID", "gs", "NY", "bos", "den", "okc", "mia", "phi", "dal"],
             ["prime", "peacock", "bad_service", "youtube_tv"],
         )
-        # Max 8 valid teams, normalized canonical codes, invalid dropped.
         self.assertEqual(saved["teams"], ["LAL", "SAS", "GSW", "NYK", "BOS", "DEN", "OKC", "MIA"])
         self.assertEqual(saved["myServices"], ["prime", "peacock", "youtube_tv"])
 
@@ -77,8 +87,11 @@ class NbaHelperTests(unittest.TestCase):
             nba_helper.fetch_espn_json("http://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard")
         with self.assertRaises(ValueError):
             nba_helper.fetch_espn_json("https://evil.example.com/scoreboard")
+        self.assertEqual(nba_helper._sanitize_deeplink("https://evil.example.com/watch"), "")
+        self.assertEqual(nba_helper._sanitize_deeplink("javascript:alert(1)"), "")
+        self.assertTrue(nba_helper._sanitize_deeplink("https://www.amazon.com/gp/video/detail/amzn1.dv.gti.123"))
 
-    def test_snapshot_live_merge_dedup_and_broadcasts(self) -> None:
+    def test_snapshot_live_merge_nba_deeplinks_and_logo_cache(self) -> None:
         cert, key = _make_self_signed_cert(self._tmp.name)
 
         now = int(__import__("time").time())
@@ -164,21 +177,78 @@ class NbaHelperTests(unittest.TestCase):
             ]
         }
 
+        nba_cdn_payload = gzip.compress(json.dumps({
+            "leagueSchedule": {
+                "gameDates": [{
+                    "gameDate": "12/19/2026 00:00:00",
+                    "games": [
+                        {
+                            "gameId": "0022600399",
+                            "gameDateTimeUTC": future_iso,
+                            "awayTeam": {"teamTricode": "SAS"},
+                            "homeTeam": {"teamTricode": "LAL"},
+                            "broadcasters": {
+                                "nationalOttBroadcasters": [
+                                    {"broadcasterDisplay": "Prime Video", "broadcasterVideoLink": "https://www.amazon.com/gp/video/detail/amzn1.dv.gti.livegame"},
+                                    {"broadcasterDisplay": "Untrusted", "broadcasterVideoLink": "https://evil.example.com/phish"},
+                                ]
+                            },
+                        },
+                        {
+                            "gameId": "0022600405",
+                            "gameDateTimeUTC": future_iso,
+                            "awayTeam": {"teamTricode": "LAL"},
+                            "homeTeam": {"teamTricode": "BOS"},
+                            "broadcasters": {
+                                "nationalOttBroadcasters": [
+                                    {"broadcasterDisplay": "Peacock", "broadcasterVideoLink": "https://peacocktv.app.link/abc123"}
+                                ]
+                            },
+                        },
+                        {
+                            "gameId": "0022600350",
+                            "gameDateTimeUTC": past_iso,
+                            "awayTeam": {"teamTricode": "GSW"},
+                            "homeTeam": {"teamTricode": "LAL"},
+                            "broadcasters": {},
+                        },
+                    ],
+                }]
+            }
+        }).encode("utf-8"))
+
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 if self.path.endswith("/scoreboard"):
                     body = json.dumps(scoreboard_payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
                 elif self.path.endswith("/teams/13/schedule") or self.path.endswith("/teams/24/schedule"):
                     body = json.dumps(schedule_payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif self.path.endswith("/nba-schedule.json"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Encoding", "gzip")
+                    self.send_header("Content-Length", str(len(nba_cdn_payload)))
+                    self.end_headers()
+                    self.wfile.write(nba_cdn_payload)
+                elif self.path.startswith("/logos/") and self.path.endswith(".png"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(MINIMAL_PNG)))
+                    self.end_headers()
+                    self.wfile.write(MINIMAL_PNG)
                 else:
                     self.send_response(404)
                     self.end_headers()
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
 
             def log_message(self, fmt: str, *args) -> None:
                 pass
@@ -197,6 +267,8 @@ class NbaHelperTests(unittest.TestCase):
                 {"teams": ["LAL", "SAS"], "myServices": ["prime", "peacock"]},
                 force=True,
                 base_url=f"https://127.0.0.1:{port}",
+                nba_schedule_url=f"https://127.0.0.1:{port}/nba-schedule.json",
+                logo_base_url=f"https://127.0.0.1:{port}/logos",
                 allow_test_host="127.0.0.1",
                 ssl_ctx=client_ctx,
             )
@@ -205,19 +277,29 @@ class NbaHelperTests(unittest.TestCase):
             httpd.server_close()
 
         self.assertTrue(snap["ok"])
-        # Shared LAL vs SAS game is deduplicated into 1 live game with live scoreboard score merged!
+        self.assertEqual(snap["logosReady"], 30)
+        self.assertTrue(os.path.isfile(os.path.join(snap["logoDir"], "LAL.png")))
+        self.assertTrue(os.path.isfile(os.path.join(snap["logoDir"], "MIA.png")))
+
+        # Live game enriched with NBA gameId + verified Prime Video deep-link (untrusted URL stripped).
         self.assertEqual(len(snap["liveGames"]), 1)
-        self.assertEqual(snap["liveGames"][0]["home"]["score"], 88)
-        self.assertEqual(snap["liveGames"][0]["away"]["abbr"], "SAS")
-        # Radio filtered out, Prime Video preserved.
-        bnames = [b["name"] for b in snap["liveGames"][0]["broadcasts"]]
-        self.assertEqual(bnames, ["Prime Video"])
+        lg = snap["liveGames"][0]
+        self.assertEqual(lg["home"]["score"], 88)
+        self.assertEqual(lg["away"]["abbr"], "SAS")
+        self.assertEqual(lg["nbaGameId"], "0022600399")
+        self.assertEqual(lg["videoLinks"], {"prime": "https://www.amazon.com/gp/video/detail/amzn1.dv.gti.livegame"})
 
+        # Upcoming game enriched with Peacock deep-link.
         self.assertEqual(len(snap["upcomingGames"]), 1)
-        self.assertEqual([b["name"] for b in snap["upcomingGames"][0]["broadcasts"]], ["NBC", "Peacock"])
+        ug = snap["upcomingGames"][0]
+        self.assertEqual(ug["nbaGameId"], "0022600405")
+        self.assertEqual(ug["videoLinks"], {"peacock": "https://peacocktv.app.link/abc123"})
 
+        # Past game enriched with NBA gameId for direct League Pass replay.
         self.assertEqual(len(snap["recentGames"]), 1)
-        self.assertEqual(snap["recentGames"][0]["away"]["abbr"], "GSW")
+        rg = snap["recentGames"][0]
+        self.assertEqual(rg["away"]["abbr"], "GSW")
+        self.assertEqual(rg["nbaGameId"], "0022600350")
 
 
 if __name__ == "__main__":

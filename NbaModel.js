@@ -1,6 +1,6 @@
 .pragma library
 
-// Pure model, team catalog, broadcast-to-streaming resolver, and URL safety for NBALens.
+// Pure model, team catalog, direct-to-game broadcast resolver, YouTube highlights builder, and URL safety for NBALens.
 
 var MAX_FOLLOWED_TEAMS = 8
 
@@ -51,33 +51,38 @@ var USER_SERVICES = [
 ]
 
 var EXTRA_SERVICES = {
-  abc:      { id: "abc",      name: "ABC",                   shortName: "ABC",   url: "https://abc.com/watch-live",              bg: "#1f2937", fg: "#ffffff", accent: "#e5e7eb" },
-  nbc:      { id: "nbc",      name: "NBC Sports",            shortName: "NBC",   url: "https://www.nbcsports.com/watch",         bg: "#1e3a8a", fg: "#ffffff", accent: "#facc15" },
-  nbatv:    { id: "nbatv",    name: "NBA TV",                shortName: "NBATV", url: "https://www.nba.com/watch/channel/nbatv", bg: "#1d428a", fg: "#ffffff", accent: "#60a5fa" },
-  spectrum: { id: "spectrum", name: "Spectrum SportsNet+",   shortName: "SN+",   url: "https://spectrumsportsnet.com/watch",     bg: "#4c1d95", fg: "#ffffff", accent: "#fbbf24" },
-  fanduel:  { id: "fanduel",  name: "FanDuel Sports Net",    shortName: "FDSN",  url: "https://fanduelsportsnetwork.com/",       bg: "#0284c7", fg: "#ffffff", accent: "#38bdf8" },
-  gotham:   { id: "gotham",   name: "Gotham Sports",         shortName: "MSG",   url: "https://www.gothamsports.com/",           bg: "#1d428a", fg: "#ffffff", accent: "#f97316" },
-  mnmt:     { id: "mnmt",     name: "Monumental Sports",     shortName: "MNMT",  url: "https://www.monumentalsportsnetwork.com/", bg: "#991b1b", fg: "#ffffff", accent: "#93c5fd" },
-  suns:     { id: "suns",     name: "Suns Live",             shortName: "Suns+", url: "https://www.nba.com/suns/live",           bg: "#3b0764", fg: "#ffffff", accent: "#fb923c" },
-  jazz:     { id: "jazz",     name: "Jazz+",                 shortName: "Jazz+", url: "https://www.nba.com/jazz/jazzplus",       bg: "#4e008e", fg: "#ffffff", accent: "#79a3dc" },
-  mavs:     { id: "mavs",     name: "MavsTV",                shortName: "Mavs",  url: "https://www.mavs.com/mavstv/",            bg: "#0064b1", fg: "#ffffff", accent: "#e2e8f0" },
-  blazers:  { id: "blazers",  name: "BlazerVision",          shortName: "Blzr+", url: "https://www.nba.com/blazers/blazervision", bg: "#b91c1c", fg: "#ffffff", accent: "#ffffff" },
-  clippers: { id: "clippers", name: "ClipperVision",         shortName: "Clip+", url: "https://www.nba.com/clippers/clippervision", bg: "#1d428a", fg: "#ffffff", accent: "#ef4444" },
-  regional: { id: "regional", name: "Local Broadcast",       shortName: "Local", url: "https://www.nba.com/watch/league-pass-stream", bg: "#334155", fg: "#f8fafc", accent: "#94a3b8" }
+  youtube:  { id: "youtube",  name: "YouTube Highlights",    shortName: "Highlights", url: "https://www.youtube.com/@NBA",                bg: "#cc0000", fg: "#ffffff", accent: "#ffffff" },
+  abc:      { id: "abc",      name: "ABC",                   shortName: "ABC",        url: "https://abc.com/watch-live",                   bg: "#1f2937", fg: "#ffffff", accent: "#e5e7eb" },
+  nbc:      { id: "nbc",      name: "NBC Sports",            shortName: "NBC",        url: "https://www.nbcsports.com/watch",              bg: "#1e3a8a", fg: "#ffffff", accent: "#facc15" },
+  nbatv:    { id: "nbatv",    name: "NBA TV",                shortName: "NBATV",      url: "https://www.nba.com/watch/channel/nbatv",      bg: "#1d428a", fg: "#ffffff", accent: "#60a5fa" },
+  spectrum: { id: "spectrum", name: "Spectrum SportsNet+",   shortName: "SN+",        url: "https://spectrumsportsnet.com/watch",          bg: "#4c1d95", fg: "#ffffff", accent: "#fbbf24" },
+  fanduel:  { id: "fanduel",  name: "FanDuel Sports Net",    shortName: "FDSN",       url: "https://fanduelsportsnetwork.com/",            bg: "#0284c7", fg: "#ffffff", accent: "#38bdf8" },
+  gotham:   { id: "gotham",   name: "Gotham Sports",         shortName: "MSG",        url: "https://www.gothamsports.com/",                bg: "#1d428a", fg: "#ffffff", accent: "#f97316" },
+  mnmt:     { id: "mnmt",     name: "Monumental Sports",     shortName: "MNMT",       url: "https://www.monumentalsportsnetwork.com/",     bg: "#991b1b", fg: "#ffffff", accent: "#93c5fd" },
+  suns:     { id: "suns",     name: "Suns Live",             shortName: "Suns+",      url: "https://www.nba.com/suns/live",                bg: "#3b0764", fg: "#ffffff", accent: "#fb923c" },
+  jazz:     { id: "jazz",     name: "Jazz+",                 shortName: "Jazz+",      url: "https://www.nba.com/jazz/jazzplus",            bg: "#4e008e", fg: "#ffffff", accent: "#79a3dc" },
+  mavs:     { id: "mavs",     name: "MavsTV",                shortName: "Mavs",       url: "https://www.mavs.com/mavstv/",                 bg: "#0064b1", fg: "#ffffff", accent: "#e2e8f0" },
+  blazers:  { id: "blazers",  name: "BlazerVision",          shortName: "Blzr+",      url: "https://www.nba.com/blazers/blazervision",     bg: "#b91c1c", fg: "#ffffff", accent: "#ffffff" },
+  clippers: { id: "clippers", name: "ClipperVision",         shortName: "Clip+",      url: "https://www.nba.com/clippers/clippervision",   bg: "#1d428a", fg: "#ffffff", accent: "#ef4444" },
+  regional: { id: "regional", name: "Local Broadcast",       shortName: "Local",      url: "https://www.nba.com/watch/league-pass-stream", bg: "#334155", fg: "#f8fafc", accent: "#94a3b8" }
 }
 
 var ALLOWED_WATCH_HOSTS = {
   "www.nba.com": true,
   "nba.com": true,
   "tv.youtube.com": true,
+  "www.youtube.com": true,
   "www.peacocktv.com": true,
   "peacocktv.com": true,
+  "peacocktv.app.link": true,
   "www.amazon.com": true,
   "amazon.com": true,
   "www.espn.com": true,
   "espn.com": true,
+  "espn.smart.link": true,
   "abc.com": true,
   "www.abc.com": true,
+  "www.nbc.com": true,
   "www.nbcsports.com": true,
   "nbcsports.com": true,
   "www.hulu.com": true,
@@ -94,7 +99,11 @@ var ALLOWED_WATCH_HOSTS = {
   "www.gothamsports.com": true,
   "gothamsports.com": true,
   "www.monumentalsportsnetwork.com": true,
-  "www.mavs.com": true
+  "www.mavs.com": true,
+  "www.chsn.com": true,
+  "www.altitudeplus.com": true,
+  "www.azfamilysports.com": true,
+  "www.schnplus.com": true
 }
 
 function toArray(val) {
@@ -172,12 +181,49 @@ function getServiceDef(serviceId) {
 function sanitizeWatchUrl(rawUrl) {
   var s = String(rawUrl || "").trim()
   if (!s || s.length > 512) return ""
-  if (/[\x00-\x1f\x7f\s"'<>`\\;|&$]/.test(s)) return ""
+  // Allow '&' only inside query strings after '?', forbid shell chars / whitespace / control bytes.
+  if (/[\x00-\x1f\x7f\s"'<>`\\;|$]/.test(s)) return ""
   var m = /^https:\/\/([a-z0-9.-]+)(?:\/[^\s#?]*(?:\?[^\s#]*)?)?$/i.exec(s)
   if (!m) return ""
   var host = m[1].toLowerCase()
   if (!ALLOWED_WATCH_HOSTS[host]) return ""
   return s
+}
+
+function buildLeaguePassGameUrl(game) {
+  if (game && game.nbaGameId && /^[0-9]{8,12}$/.test(String(game.nbaGameId))) {
+    var away = (normalizeTeamCode(game.away && game.away.abbr) || "nba").toLowerCase()
+    var home = (normalizeTeamCode(game.home && game.home.abbr) || "nba").toLowerCase()
+    return "https://www.nba.com/game/" + away + "-vs-" + home + "-" + String(game.nbaGameId) + "?watch"
+  }
+  return "https://www.nba.com/watch/league-pass-stream"
+}
+
+function buildEspnBoxscoreUrl(game) {
+  var eid = game && (game.espnId || game.id)
+  if (eid && /^[0-9]{6,12}$/.test(String(eid))) {
+    return "https://www.espn.com/nba/boxscore/_/gameId/" + String(eid)
+  }
+  return "https://www.espn.com/nba/scoreboard"
+}
+
+function buildYoutubeHighlightsUrl(game) {
+  if (!game) return "https://www.youtube.com/@NBA"
+  var awayTeam = getTeam(game.away && game.away.abbr)
+  var homeTeam = getTeam(game.home && game.home.abbr)
+  var awayName = (awayTeam && awayTeam.name) || String((game.away && game.away.name) || "NBA")
+  var homeName = (homeTeam && homeTeam.name) || String((game.home && game.home.name) || "NBA")
+  var parts = ["NBA", "Full", "Game", "Highlights", awayName, "vs", homeName]
+  var ep = Number(game.epochSec) || 0
+  if (ep > 0) {
+    var d = new Date(ep * 1000)
+    var mons = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    parts.push(mons[d.getMonth()], String(d.getDate()), String(d.getFullYear()))
+  }
+  var q = parts.map(function(p) {
+    return encodeURIComponent(String(p).replace(/[^a-zA-Z0-9 -]/g, "").trim())
+  }).filter(function(p) { return p.length > 0 }).join("+")
+  return sanitizeWatchUrl("https://www.youtube.com/results?search_query=" + q) || "https://www.youtube.com/@NBA"
 }
 
 function _serviceOwnedMap(myServices) {
@@ -190,8 +236,35 @@ function _serviceOwnedMap(myServices) {
   return map
 }
 
-// Map a game's ESPN broadcasts array [{name, market, type}] into concrete clickable watch services.
-function resolveWatchOptions(broadcasts, myServices) {
+function _resolveDirectUrl(serviceId, defUrl, game) {
+  if (serviceId === "league_pass") {
+    return buildLeaguePassGameUrl(game)
+  }
+  if (game && game.videoLinks && typeof game.videoLinks === "object") {
+    var direct = sanitizeWatchUrl(game.videoLinks[serviceId] || "")
+    if (direct) return direct
+    // ABC games on NBA CDN often publish their direct ESPN+ / ESPN stream under "abc" or "espn".
+    if (serviceId === "espn" && game.videoLinks["abc"]) {
+      var abcDirect = sanitizeWatchUrl(game.videoLinks["abc"])
+      if (abcDirect) return abcDirect
+    }
+    if (serviceId === "nbc" && game.videoLinks["peacock"]) {
+      var pckDirect = sanitizeWatchUrl(game.videoLinks["peacock"])
+      if (pckDirect) return pckDirect
+    }
+  }
+  if (serviceId === "espn") {
+    var eid = game && (game.espnId || game.id)
+    if (eid && /^[0-9]{6,12}$/.test(String(eid))) {
+      return "https://www.espn.com/nba/game/_/gameId/" + String(eid)
+    }
+  }
+  return sanitizeWatchUrl(defUrl)
+}
+
+// Map a game's broadcasts array [{name, market, type}] into concrete clickable watch services
+// using direct per-game URLs whenever NBA CDN provides them.
+function resolveWatchOptions(broadcasts, myServices, game) {
   var list = toArray(broadcasts)
   var ownedMap = _serviceOwnedMap(myServices)
   var seen = {}
@@ -200,8 +273,9 @@ function resolveWatchOptions(broadcasts, myServices) {
   function addService(serviceId, reason, priority, customLabel) {
     var def = getServiceDef(serviceId)
     if (!def) return
-    var safeUrl = sanitizeWatchUrl(def.url)
+    var safeUrl = _resolveDirectUrl(serviceId, def.url, game)
     if (!safeUrl) return
+    var isDirect = safeUrl !== def.url
     if (seen[serviceId]) {
       if (priority < seen[serviceId].priority) {
         seen[serviceId].priority = priority
@@ -214,6 +288,7 @@ function resolveWatchOptions(broadcasts, myServices) {
       name: customLabel || def.name,
       shortName: def.shortName,
       url: safeUrl,
+      direct: isDirect,
       bg: def.bg,
       fg: def.fg,
       accent: def.accent,
@@ -244,7 +319,7 @@ function resolveWatchOptions(broadcasts, myServices) {
     } else if (low.indexOf("peacock") !== -1) {
       hasNationalExclusive = true
       addService("peacock", "Peacock", 1)
-    } else if (low === "nbc" || low === "nbcsn" || low.indexOf("nbc sports") === 0 && String(b.market || "").toLowerCase() === "national") {
+    } else if (low === "nbc" || low === "nbcsn" || (low.indexOf("nbc sports") === 0 && String(b.market || "").toLowerCase() === "national")) {
       hasNationalExclusive = true
       addService("peacock", "NBC / Peacock", 1)
       addService("nbc", name, 2)
@@ -309,7 +384,6 @@ function resolveWatchOptions(broadcasts, myServices) {
       addService("youtube_tv", "via " + name, 3)
       addService("league_pass", "Out of market", 3)
     } else {
-      // Other regional TV / team streaming app: always paired with out-of-market League Pass.
       addService("league_pass", "Out of market", 2)
       addService("regional", name, 7, name)
     }
@@ -329,7 +403,52 @@ function resolveWatchOptions(broadcasts, myServices) {
   return options
 }
 
-// Pick up to maxCount crisp badges to show directly on each game row.
+// Clickable replay & highlights links for completed Past games.
+function buildPastWatchOptions(game, myServices) {
+  var ownedMap = _serviceOwnedMap(myServices)
+  var ytDef = getServiceDef("youtube")
+  var lpDef = getServiceDef("league_pass")
+  var espnDef = getServiceDef("espn")
+  return [
+    {
+      id: "youtube",
+      name: "YouTube Highlights",
+      shortName: "Highlights",
+      url: buildYoutubeHighlightsUrl(game),
+      direct: true,
+      bg: ytDef.bg,
+      fg: ytDef.fg,
+      accent: ytDef.accent,
+      reason: "Full game highlights",
+      owned: true
+    },
+    {
+      id: "league_pass",
+      name: "League Pass Replay",
+      shortName: "Replay",
+      url: buildLeaguePassGameUrl(game),
+      direct: Boolean(game && game.nbaGameId),
+      bg: lpDef.bg,
+      fg: lpDef.fg,
+      accent: lpDef.accent,
+      reason: (game && game.nbaGameId) ? "Direct game replay" : "NBA League Pass",
+      owned: Boolean(ownedMap["league_pass"])
+    },
+    {
+      id: "espn",
+      name: "ESPN Box Score",
+      shortName: "Box Score",
+      url: buildEspnBoxscoreUrl(game),
+      direct: Boolean(game && (game.espnId || game.id)),
+      bg: espnDef.bg,
+      fg: espnDef.fg,
+      accent: espnDef.accent,
+      reason: "Stats & play-by-play",
+      owned: Boolean(ownedMap["espn"])
+    }
+  ]
+}
+
 function compactBadges(watchOptions, maxCount) {
   var opts = toArray(watchOptions)
   var lim = Math.max(1, Number(maxCount) || 3)
@@ -400,7 +519,10 @@ function buildDemoState() {
     nowEpochSec: now,
     liveGames: [
       {
-        id: "demo-1",
+        id: "401910148",
+        espnId: "401910148",
+        nbaGameId: "0022600399",
+        videoLinks: {},
         epochSec: now - 3600,
         state: "in",
         statusText: "Q3 · 4:18",
@@ -415,7 +537,10 @@ function buildDemoState() {
     ],
     upcomingGames: [
       {
-        id: "demo-2",
+        id: "401910160",
+        espnId: "401910160",
+        nbaGameId: "0022600405",
+        videoLinks: { prime: "https://www.amazon.com/gp/video/detail/amzn1.dv.gti.28df8180-817f-444c-bff6-937fbda99d46" },
         epochSec: now + 86400,
         state: "pre",
         statusText: "7:30 PM",
@@ -427,7 +552,10 @@ function buildDemoState() {
         ]
       },
       {
-        id: "demo-3",
+        id: "401910172",
+        espnId: "401910172",
+        nbaGameId: "0022600412",
+        videoLinks: { peacock: "https://peacocktv.app.link/vBQuvdHzc7b" },
         epochSec: now + 86400 * 2 + 3600,
         state: "pre",
         statusText: "8:00 PM",
@@ -440,7 +568,10 @@ function buildDemoState() {
         ]
       },
       {
-        id: "demo-4",
+        id: "401910180",
+        espnId: "401910180",
+        nbaGameId: "0022600418",
+        videoLinks: { dazn: "https://www.dazn.com/home/s2b6n8d7wrm2110qskzj8zg1f" },
         epochSec: now + 86400 * 3,
         state: "pre",
         statusText: "7:00 PM",
@@ -453,7 +584,10 @@ function buildDemoState() {
         ]
       },
       {
-        id: "demo-5",
+        id: "401910190",
+        espnId: "401910190",
+        nbaGameId: "0022600012",
+        videoLinks: {},
         epochSec: now + 86400 * 5,
         state: "pre",
         statusText: "9:00 PM",
@@ -468,7 +602,10 @@ function buildDemoState() {
     ],
     recentGames: [
       {
-        id: "demo-r1",
+        id: "401910110",
+        espnId: "401910110",
+        nbaGameId: "0022600370",
+        videoLinks: {},
         epochSec: now - 86400 * 2,
         state: "post",
         statusText: "Final",
@@ -478,7 +615,10 @@ function buildDemoState() {
         broadcasts: [{ name: "Prime Video", market: "National", type: "Streaming" }]
       },
       {
-        id: "demo-r2",
+        id: "401910101",
+        espnId: "401910101",
+        nbaGameId: "0022600361",
+        videoLinks: {},
         epochSec: now - 86400 * 3,
         state: "post",
         statusText: "Final",
@@ -486,11 +626,27 @@ function buildDemoState() {
         home: { abbr: "NYK", name: "Knicks", score: 109, winner: false, record: "17-10" },
         away: { abbr: "SAS", name: "Spurs", score: 114, winner: true, record: "16-11" },
         broadcasts: [{ name: "NBC", market: "National", type: "TV" }]
+      },
+      {
+        id: "401910092",
+        espnId: "401910092",
+        nbaGameId: "0022600348",
+        videoLinks: {},
+        epochSec: now - 86400 * 5,
+        state: "post",
+        statusText: "Final",
+        venue: "Kaseya Center",
+        home: { abbr: "MIA", name: "Heat", score: 108, winner: true, record: "16-11" },
+        away: { abbr: "LAL", name: "Lakers", score: 103, winner: false, record: "17-9" },
+        broadcasts: [{ name: "ESPN", market: "National", type: "TV" }]
       }
     ],
     leagueGames: [
       {
-        id: "demo-1",
+        id: "401910148",
+        espnId: "401910148",
+        nbaGameId: "0022600399",
+        videoLinks: {},
         epochSec: now - 3600,
         state: "in",
         statusText: "Q3 · 4:18",
@@ -500,7 +656,10 @@ function buildDemoState() {
         broadcasts: [{ name: "ESPN", market: "National", type: "TV" }]
       },
       {
-        id: "demo-l2",
+        id: "401910149",
+        espnId: "401910149",
+        nbaGameId: "0022600400",
+        videoLinks: {},
         epochSec: now - 1800,
         state: "in",
         statusText: "Q2 · 6:05",
@@ -510,7 +669,10 @@ function buildDemoState() {
         broadcasts: [{ name: "Prime Video", market: "National", type: "Streaming" }]
       },
       {
-        id: "demo-l3",
+        id: "401910150",
+        espnId: "401910150",
+        nbaGameId: "0022600401",
+        videoLinks: {},
         epochSec: now + 3600,
         state: "pre",
         statusText: "9:30 PM",
@@ -520,7 +682,10 @@ function buildDemoState() {
         broadcasts: [{ name: "Peacock", market: "National", type: "Streaming" }, { name: "NBC", market: "National", type: "TV" }]
       },
       {
-        id: "demo-l4",
+        id: "401910145",
+        espnId: "401910145",
+        nbaGameId: "0022600385",
+        videoLinks: {},
         epochSec: now - 10800,
         state: "post",
         statusText: "Final",

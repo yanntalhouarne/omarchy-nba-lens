@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.yanntalhouarne.nba-lens",
   "name": "NBALens",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Yann Talhouarne",
   "license": "MIT",
-  "description": "Follow your favorite NBA teams from the Omarchy bar: live scores, upcoming schedules, inline streaming logos (NBA League Pass, YouTube TV, Peacock, Prime Video, ESPN, NBC, DAZN & regional streams), and 1-click watch launcher",
+  "description": "Follow your favorite NBA teams from the Omarchy bar: official team logos, live scores, upcoming & past games with 1-click YouTube highlights, inline streaming logos, and direct-to-game links for NBA League Pass, Prime Video, Peacock, ESPN, YouTube TV, and more",
   "homepage": "https://github.com/yanntalhouarne/omarchy-nba-lens",
   "repository": "https://github.com/yanntalhouarne/omarchy-nba-lens",
   "kinds": [
@@ -16,7 +16,7 @@
   },
   "barWidget": {
     "displayName": "NBALens",
-    "description": "Follow NBA teams, see live scores and upcoming games with streaming service logos, and click any game to launch League Pass, YouTube TV, Peacock, Prime Video, ESPN, and more",
+    "description": "Follow NBA teams with official team logos, live scores, upcoming & past games with YouTube highlights, and 1-click direct-to-game launching for NBA League Pass, YouTube TV, Peacock, Prime Video, ESPN, and more",
     "category": "Tools",
     "allowMultiple": false,
     "defaultSection": "right"

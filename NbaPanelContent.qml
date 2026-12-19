@@ -23,6 +23,8 @@ Item {
   property var followedTeams: []
   property var myServices: []
   property int nowEpochSec: 0
+  property string logoDir: ""
+  property int logosVersion: 0
 
   property var liveGames: []
   property var upcomingGames: []
@@ -192,8 +194,10 @@ Item {
       readonly property bool isLive: String((modelData && modelData.state) || "") === "in"
       readonly property bool isPost: String((modelData && modelData.state) || "") === "post"
       readonly property bool isExpanded: showWatchPicker && popup.expandedGameId === gid && gid !== ""
-      readonly property var watchOpts: Model.resolveWatchOptions(modelData ? modelData.broadcasts : [], popup.myServices)
-      readonly property var rowBadges: Model.compactBadges(watchOpts, 3)
+      readonly property var watchOpts: isPost
+        ? Model.buildPastWatchOptions(modelData, popup.myServices)
+        : Model.resolveWatchOptions(modelData ? modelData.broadcasts : [], popup.myServices, modelData)
+      readonly property var rowBadges: isPost ? [] : Model.compactBadges(watchOpts, 3)
       readonly property bool hideScore: (isLive || isPost) && popup._isScoreHidden(modelData)
 
       readonly property string awayCode: Model.normalizeTeamCode(modelData && modelData.away && modelData.away.abbr) || String((modelData && modelData.away && modelData.away.abbr) || "AWY")
@@ -257,9 +261,11 @@ Item {
               width: parent.width
               spacing: Style.space(6)
 
-              // Away team
+              // Away team logo + name + score
               TeamBadge {
                 teamCode: gCard.awayCode
+                logoDir: popup.logoDir
+                logosVersion: popup.logosVersion
                 compact: true
                 selected: gCard.awayFollowed
                 Layout.alignment: Qt.AlignVCenter
@@ -290,9 +296,11 @@ Item {
                 Layout.alignment: Qt.AlignVCenter
               }
 
-              // Home team
+              // Home team logo + name + score
               TeamBadge {
                 teamCode: gCard.homeCode
+                logoDir: popup.logoDir
+                logosVersion: popup.logosVersion
                 compact: true
                 selected: gCard.homeFollowed
                 Layout.alignment: Qt.AlignVCenter
@@ -385,14 +393,14 @@ Item {
               }
             }
 
-            // Row 2: Inline streaming/broadcast service logos + Watch chevron (or spoiler reveal cue)
+            // Row 2: Live/upcoming streaming logos OR Past-game 1-click YouTube Highlights + Replay pill
             RowLayout {
               width: parent.width
               spacing: Style.space(5)
               visible: gCard.showWatchPicker || gCard.hideScore
 
               Row {
-                visible: gCard.showWatchPicker
+                visible: gCard.showWatchPicker && !gCard.isPost
                 spacing: Style.space(4)
                 Repeater {
                   model: gCard.rowBadges
@@ -416,12 +424,34 @@ Item {
                 }
               }
 
+              // Direct 1-click YouTube Highlights pill right next to every past game!
+              ServiceBadge {
+                visible: gCard.isPost
+                z: 5
+                service: ({
+                  id: "youtube",
+                  name: "YouTube Highlights",
+                  shortName: strings.t("action.highlights"),
+                  bg: "#991b1b",
+                  fg: "#ffffff",
+                  accent: "#ffffff",
+                  owned: true
+                })
+                compact: true
+                interactive: true
+                themeAccent: popup.accent
+                themeFg: popup.fg
+                themeMuted: popup.muted
+                onClicked: popup.openWatchRequested(Model.buildYoutubeHighlightsUrl(gCard.modelData), "YouTube Highlights")
+              }
+
               PlainText {
-                visible: gCard.hideScore && !gCard.showWatchPicker
+                visible: gCard.hideScore
                 text: strings.t("results.spoilerHint")
                 color: popup.accent
                 font.family: Style.font.family
                 font.pixelSize: Math.max(8, Style.font.caption - 2)
+                Layout.alignment: Qt.AlignVCenter
               }
 
               Item { Layout.fillWidth: true }
@@ -457,7 +487,7 @@ Item {
                   anchors.centerIn: parent
                   text: gCard.isExpanded
                     ? (strings.t("action.hideWatch") + " ▴")
-                    : (strings.t("action.watch") + " ▾")
+                    : ((gCard.isPost ? strings.t("action.replay") : strings.t("action.watch")) + " ▾")
                   color: gCard.isExpanded ? popup.accent : popup.fg
                   font.family: Style.font.family
                   font.pixelSize: Math.max(8, Style.font.caption - 2)
@@ -468,7 +498,7 @@ Item {
           }
         }
 
-        // Expandable Watch Service Picker (click any logo card to open its webpage!)
+        // Expandable Watch / Replay Service Picker (click any logo card to open its webpage!)
         Column {
           visible: gCard.isExpanded
           width: parent.width
@@ -481,7 +511,7 @@ Item {
           }
 
           PlainText {
-            text: strings.t("watch.pickService")
+            text: gCard.isPost ? strings.t("past.pickAction") : strings.t("watch.pickService")
             color: popup.muted
             font.family: Style.font.family
             font.pixelSize: Math.max(8, Style.font.caption - 2)
@@ -554,7 +584,18 @@ Item {
           elide: Text.ElideRight
           text: {
             if (!popup.configured) return strings.t("header.unconfigured")
-            var tStr = Model.toArray(popup.followedTeams).slice(0, 4).join(" · ")
+            var teams = Model.toArray(popup.followedTeams)
+            var tStr = ""
+            if (teams.length <= 2) {
+              var names = []
+              for (var ti = 0; ti < teams.length; ti++) {
+                var tm = Model.getTeam(teams[ti])
+                names.push((tm && tm.name) ? tm.name : teams[ti])
+              }
+              tStr = names.join(" · ")
+            } else {
+              tStr = teams.slice(0, 4).join(" · ")
+            }
             var lv = Model.toArray(popup.liveGames).length
             if (lv > 0) return strings.t("header.live").arg(tStr).arg(lv)
             var up = Model.toArray(popup.upcomingGames).length
@@ -584,7 +625,7 @@ Item {
           Repeater {
             model: [
               { id: "games", glyph: "󰠆", label: strings.t("tab.games") },
-              { id: "results", glyph: "󰔺", label: strings.t("tab.results") },
+              { id: "results", glyph: "󰋚", label: strings.t("tab.results") },
               { id: "league", glyph: "󰖟", label: strings.t("tab.league") }
             ]
             delegate: Rectangle {
@@ -821,6 +862,8 @@ Item {
 
                 TeamBadge {
                   teamCode: modelData.code
+                  logoDir: popup.logoDir
+                  logosVersion: popup.logosVersion
                   compact: true
                   selected: picked
                   Layout.alignment: Qt.AlignVCenter
@@ -873,6 +916,8 @@ Item {
             delegate: TeamBadge {
               required property string modelData
               teamCode: modelData
+              logoDir: popup.logoDir
+              logosVersion: popup.logosVersion
               compact: true
               selected: true
               MouseArea {
@@ -1052,19 +1097,29 @@ Item {
       }
     }
 
-    // ==================== TAB 2: RECENT RESULTS ====================
+    // ==================== TAB 2: PAST GAMES ====================
     Column {
       visible: !popup.showSetupDrawer && popup.activeTab === "results"
       width: parent.width
       spacing: Style.space(6)
 
-      PlainText {
+      RowLayout {
         width: parent.width
-        text: strings.t("results.section")
-        color: popup.muted
-        font.family: Style.font.family
-        font.pixelSize: Math.max(9, Style.font.caption - 1)
-        font.bold: true
+        spacing: Style.space(6)
+        PlainText {
+          Layout.fillWidth: true
+          text: strings.t("results.section")
+          color: popup.muted
+          font.family: Style.font.family
+          font.pixelSize: Math.max(9, Style.font.caption - 1)
+          font.bold: true
+        }
+        PlainText {
+          text: strings.t("results.clickHint")
+          color: Qt.rgba(popup.muted.r, popup.muted.g, popup.muted.b, 0.80)
+          font.family: Style.font.family
+          font.pixelSize: Math.max(8, Style.font.caption - 2)
+        }
       }
 
       Rectangle {
@@ -1106,7 +1161,7 @@ Item {
               sourceComponent: gameCardComp
               onLoaded: {
                 item.gameData = modelData
-                item.showWatchPicker = false
+                item.showWatchPicker = true
               }
               onModelDataChanged: if (item) item.gameData = modelData
             }
@@ -1179,7 +1234,7 @@ Item {
               sourceComponent: gameCardComp
               onLoaded: {
                 item.gameData = modelData
-                item.showWatchPicker = (String((modelData && modelData.state) || "") !== "post")
+                item.showWatchPicker = true
               }
               onModelDataChanged: if (item) item.gameData = modelData
             }
