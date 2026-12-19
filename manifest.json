@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.yanntalhouarne.hoop-lens",
+  "name": "HoopLens",
+  "version": "1.0.0",
+  "author": "Yann Talhouarne",
+  "license": "MIT",
+  "description": "Follow your favorite NBA teams from the Omarchy bar: live scores, upcoming schedules, inline streaming logos (NBA League Pass, YouTube TV, Peacock, Prime Video, ESPN, NBC, DAZN & regional streams), and 1-click watch launcher",
+  "homepage": "https://github.com/yanntalhouarne/omarchy-hoop-lens",
+  "repository": "https://github.com/yanntalhouarne/omarchy-hoop-lens",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "HoopLens",
+    "description": "Follow NBA teams, see live scores and upcoming games with streaming service logos, and click any game to launch League Pass, YouTube TV, Peacock, Prime Video, ESPN, and more",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  },
+  "settings": {
+    "defaults": {
+      "barDisplay": "icon",
+      "refreshIntervalSec": 60,
+      "spoilerFree": false,
+      "desktopNotifications": false
+    },
+    "schema": [
+      {
+        "key": "barDisplay",
+        "type": "enum",
+        "label": "Bar indicator style",
+        "description": "Choose between a compact basketball icon (tinted orange during live games) or a live score / next-game pill.",
+        "defaultValue": "icon",
+        "options": [
+          { "value": "icon", "label": "Compact basketball icon only" },
+          { "value": "pill", "label": "Live score / next matchup pill" }
+        ]
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Poll interval (seconds)",
+        "description": "How often HoopLens refreshes live scores and schedules from ESPN's public NBA API.",
+        "defaultValue": 60,
+        "min": 30,
+        "max": 900
+      },
+      {
+        "key": "spoilerFree",
+        "type": "boolean",
+        "label": "Spoiler-free mode",
+        "description": "Hide live and final scores until you click a game to reveal them.",
+        "defaultValue": false
+      },
+      {
+        "key": "desktopNotifications",
+        "type": "boolean",
+        "label": "Tip-off desktop notifications",
+        "description": "Send a desktop notification when one of your followed NBA teams tips off live.",
+        "defaultValue": false
+      }
+    ]
+  }
+}
