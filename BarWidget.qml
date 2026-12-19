@@ -5,9 +5,9 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "HoopModel.js" as Model
+import "NbaModel.js" as Model
 
-// HoopLens: NBA team schedule, live scores, and 1-click streaming launcher for Omarchy.
+// NBALens: NBA team schedule, live scores, and 1-click streaming launcher for Omarchy.
 BarWidget {
   id: root
 
@@ -56,7 +56,7 @@ BarWidget {
     if (u.indexOf("file://") === 0) u = u.slice(7)
     return u.replace(/\/+$/, "")
   }
-  readonly property string helperPath: pluginDir + "/helpers/hoop_helper.py"
+  readonly property string helperPath: pluginDir + "/helpers/nba_helper.py"
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -109,7 +109,7 @@ BarWidget {
         root.lastNotifiedLiveIds = sig
         var first = root.liveGames[0]
         var body = strings.t("notify.tipoff").arg(Model.formatGameShort(first, root.spoilerFree))
-        Quickshell.execDetached(["notify-send", "--app-name=HoopLens", "--", strings.t("plugin.name"), Model.truncateText(body, 140)])
+        Quickshell.execDetached(["notify-send", "--app-name=NBALens", "--", strings.t("plugin.name"), Model.truncateText(body, 140)])
       }
     } else if (root.liveGames.length === 0) {
       root.lastNotifiedLiveIds = ""
@@ -373,8 +373,8 @@ BarWidget {
     Item {
       id: barContent
       anchors.centerIn: parent
-      implicitWidth: root.showBarPill ? hoopPill.implicitWidth : barIcon.width
-      implicitHeight: root.showBarPill ? hoopPill.implicitHeight : barIcon.height
+      implicitWidth: root.showBarPill ? nbaPill.implicitWidth : barIcon.width
+      implicitHeight: root.showBarPill ? nbaPill.implicitHeight : barIcon.height
 
       readonly property color stateCol: {
         if (root.barState === "live") return "#f97316"
@@ -382,7 +382,7 @@ BarWidget {
         return root.bar ? root.bar.barForeground : Commons.Color.foreground
       }
 
-      HoopLensIcon {
+      NbaLensIcon {
         id: barIcon
         visible: !root.showBarPill
         anchors.centerIn: parent
@@ -392,7 +392,7 @@ BarWidget {
       }
 
       Rectangle {
-        id: hoopPill
+        id: nbaPill
         visible: root.showBarPill
         anchors.centerIn: parent
         radius: Math.min(Style.cornerRadius > 0 ? Style.cornerRadius : Style.space(4), Style.space(6))
@@ -407,7 +407,7 @@ BarWidget {
           anchors.centerIn: parent
           spacing: Style.space(4)
 
-          HoopLensIcon {
+          NbaLensIcon {
             width: Math.max(13, Math.round(Style.font.bodySmall + 2))
             height: width
             iconColor: barContent.stateCol
@@ -444,7 +444,7 @@ BarWidget {
     contentWidth: popup.fittedContentWidth(Style.space(568))
     contentHeight: popup.fittedContentHeight(panel.implicitHeight)
 
-    HoopPanelContent {
+    NbaPanelContent {
       id: panel
       width: parent.width
       open: root.popupOpen

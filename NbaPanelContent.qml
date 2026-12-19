@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "HoopModel.js" as Model
+import "NbaModel.js" as Model
 
 // 3-tab NBA schedule & streaming cockpit hosted inside KeyboardPanel:
 //   1. Games   — Live & upcoming games for followed teams, inline service logos, click-to-watch picker
@@ -525,7 +525,7 @@ Item {
       width: parent.width
       spacing: Style.space(6)
 
-      HoopLensIcon {
+      NbaLensIcon {
         Layout.preferredWidth: Style.space(18)
         Layout.preferredHeight: Style.space(18)
         iconColor: {

@@ -5,7 +5,7 @@ import vm from "node:vm"
 import { fileURLToPath } from "node:url"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const src = fs.readFileSync(path.join(__dirname, "..", "HoopModel.js"), "utf8")
+const src = fs.readFileSync(path.join(__dirname, "..", "NbaModel.js"), "utf8")
   .replace(/^\.pragma library\s*/m, "")
 
 const ctx = { Date, Math, Number, String, Boolean, Array, Object, RegExp }
@@ -80,4 +80,4 @@ assert.equal(ctx.computeBarState(false, [], []), "unconfigured")
 assert.equal(ctx.formatGameShort(demo.liveGames[0], false), "LAL 86-82 DEN")
 assert.equal(ctx.formatGameShort(demo.liveGames[0], true), "LAL @ DEN LIVE")
 
-console.log("hoop_model_test.mjs: ALL TESTS PASSED")
+console.log("nba_model_test.mjs: ALL TESTS PASSED")

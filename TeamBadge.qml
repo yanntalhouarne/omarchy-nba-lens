@@ -1,6 +1,6 @@
 import QtQuick
 import qs.Commons
-import "HoopModel.js" as Model
+import "NbaModel.js" as Model
 
 // Crisp color-coded NBA team badge pill using official team primary/secondary hues.
 Rectangle {

@@ -1,5 +1,5 @@
 {
-  "plugin.name": "HoopLens",
+  "plugin.name": "NBALens",
   "header.unconfigured": "Escolha times da NBA para seguir",
   "header.live": "%1 · %2 ao vivo",
   "header.upcoming": "%1 · %2 próximos",
@@ -35,7 +35,7 @@
   "status.live": "AO VIVO",
   "status.final": "Final",
   "status.loading": "Carregando tabela da NBA…",
-  "tooltip.unconfigured": "HoopLens — clique para escolher times da NBA",
+  "tooltip.unconfigured": "NBALens — clique para escolher times da NBA",
   "tooltip.live": "AO VIVO: %1",
   "tooltip.upcoming": "Próximo: %1",
   "tooltip.hint": "Clique esq.: Jogos · Clique dir.: Liga · Botão meio: Atualizar",

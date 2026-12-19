@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "id": "io.github.yanntalhouarne.hoop-lens",
-  "name": "HoopLens",
+  "id": "io.github.yanntalhouarne.nba-lens",
+  "name": "NBALens",
   "version": "1.0.0",
   "author": "Yann Talhouarne",
   "license": "MIT",
   "description": "Follow your favorite NBA teams from the Omarchy bar: live scores, upcoming schedules, inline streaming logos (NBA League Pass, YouTube TV, Peacock, Prime Video, ESPN, NBC, DAZN & regional streams), and 1-click watch launcher",
-  "homepage": "https://github.com/yanntalhouarne/omarchy-hoop-lens",
-  "repository": "https://github.com/yanntalhouarne/omarchy-hoop-lens",
+  "homepage": "https://github.com/yanntalhouarne/omarchy-nba-lens",
+  "repository": "https://github.com/yanntalhouarne/omarchy-nba-lens",
   "kinds": [
     "bar-widget"
   ],
@@ -15,7 +15,7 @@
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "HoopLens",
+    "displayName": "NBALens",
     "description": "Follow NBA teams, see live scores and upcoming games with streaming service logos, and click any game to launch League Pass, YouTube TV, Peacock, Prime Video, ESPN, and more",
     "category": "Tools",
     "allowMultiple": false,
@@ -44,7 +44,7 @@
         "key": "refreshIntervalSec",
         "type": "integer",
         "label": "Poll interval (seconds)",
-        "description": "How often HoopLens refreshes live scores and schedules from ESPN's public NBA API.",
+        "description": "How often NBALens refreshes live scores and schedules from ESPN's public NBA API.",
         "defaultValue": 60,
         "min": 30,
         "max": 900

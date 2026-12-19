@@ -1,8 +1,8 @@
-# HoopLens
+# NBALens
 
 Follow your favorite NBA teams directly from the [Omarchy](https://omarchy.org) top bar — live scores, upcoming schedules, inline streaming logos (**NBA League Pass**, **YouTube TV**, **Peacock**, **Prime Video**, **ESPN**, **ABC**, **NBC**, **NBA TV**, **Hulu + Live TV**, **Fubo**, **Sling TV**, **DAZN**, and regional broadcasts), and a 1-click watch launcher.
 
-![HoopLens preview](preview.png)
+![NBALens preview](preview.png)
 
 ## Features
 
@@ -20,14 +20,14 @@ Follow your favorite NBA teams directly from the [Omarchy](https://omarchy.org) 
 - **Fixed HTTPS read-only data source:** Fetches public NBA JSON strictly from `https://site.api.espn.com` (refuses HTTP, redirects, and arbitrary hosts; enforces strict system CA TLS verification, 10s wall-clock deadlines, and a 2 MiB response size cap).
 - **Strict watch URL allowlist:** Clicking a streaming service only launches verified `https://` official streaming domains (`nba.com`, `tv.youtube.com`, `peacocktv.com`, `amazon.com`, `espn.com`, `abc.com`, `nbcsports.com`, `hulu.com`, `fubo.tv`, `watch.sling.com`, `dazn.com`, and official RSN hosts).
 - **Zero remote image loads:** All streaming service logos and team badges are rendered locally with QML `Canvas` / vector primitives, and every text sink uses `PlainText` with markup neutralization on tooltips.
-- **Private atomic local storage:** Followed teams and streaming preferences are stored atomically (`0600`) in `~/.config/omarchy/hoop-lens/config.json`.
+- **Private atomic local storage:** Followed teams and streaming preferences are stored atomically (`0600`) in `~/.config/omarchy/nba-lens/config.json`.
 
 ## Installation
 
-Clone into `~/.config/omarchy/plugins/io.github.yanntalhouarne.hoop-lens` and add `io.github.yanntalhouarne.hoop-lens` to your Omarchy bar:
+Clone into `~/.config/omarchy/plugins/io.github.yanntalhouarne.nba-lens` and add `io.github.yanntalhouarne.nba-lens` to your Omarchy bar:
 
 ```bash
-omarchy bar put io.github.yanntalhouarne.hoop-lens --section right
+omarchy bar put io.github.yanntalhouarne.nba-lens --section right
 ```
 
 ## Configuration

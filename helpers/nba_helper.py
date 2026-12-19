@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""HoopLens hardened NBA schedule, live score, and broadcast helper.
+"""NBALens hardened NBA schedule, live score, and broadcast helper.
 
 Fetches public read-only NBA JSON strictly over HTTPS from fixed host
 https://site.api.espn.com (no redirects, wall-clock bounded reads, response
 size capped at 2 MiB) and stores followed teams / streaming service
-preferences atomically in ~/.config/omarchy/hoop-lens/config.json.
+preferences atomically in ~/.config/omarchy/nba-lens/config.json.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ def _norm_code(raw: Any) -> str:
 
 def _config_dir() -> str:
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "omarchy", "hoop-lens")
+    return os.path.join(base, "omarchy", "nba-lens")
 
 
 def _config_path() -> str:
@@ -89,7 +89,7 @@ def _config_path() -> str:
 
 def _cache_dir() -> str:
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    return os.path.join(base, "omarchy", "hoop-lens")
+    return os.path.join(base, "omarchy", "nba-lens")
 
 
 def _open_private_read(path: str, max_bytes: int) -> bytes | None:
@@ -126,7 +126,7 @@ def _write_private_atomic(path: str, data: bytes) -> None:
         os.chmod(parent, 0o700)
     except OSError:
         pass
-    fd, tmp_path = tempfile.mkstemp(prefix=".hoop-", suffix=".tmp", dir=parent)
+    fd, tmp_path = tempfile.mkstemp(prefix=".nba-", suffix=".tmp", dir=parent)
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as f:
@@ -221,7 +221,7 @@ def fetch_espn_json(url: str, *, allow_test_host: str | None = None, ssl_ctx: ss
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "HoopLens/1.0 (+https://github.com/yanntalhouarne/omarchy-hoop-lens)",
+            "User-Agent": "NBALens/1.0 (+https://github.com/yanntalhouarne/omarchy-nba-lens)",
             "Accept": "application/json",
         },
         method="GET",
@@ -515,7 +515,7 @@ def build_snapshot(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="HoopLens NBA helper")
+    parser = argparse.ArgumentParser(description="NBALens NBA helper")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     sub.add_parser("save-config")

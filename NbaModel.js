@@ -1,6 +1,6 @@
 .pragma library
 
-// Pure model, team catalog, broadcast-to-streaming resolver, and URL safety for HoopLens.
+// Pure model, team catalog, broadcast-to-streaming resolver, and URL safety for NBALens.
 
 var MAX_FOLLOWED_TEAMS = 8
 

@@ -1,5 +1,5 @@
 {
-  "plugin.name": "HoopLens",
+  "plugin.name": "NBALens",
   "header.unconfigured": "フォローするNBAチームを選択",
   "header.live": "%1 · %2試合ライブ",
   "header.upcoming": "%1 · %2試合予定",
@@ -35,7 +35,7 @@
   "status.live": "LIVE",
   "status.final": "終了",
   "status.loading": "NBA日程を読み込み中…",
-  "tooltip.unconfigured": "HoopLens — クリックしてNBAチームを選択",
+  "tooltip.unconfigured": "NBALens — クリックしてNBAチームを選択",
   "tooltip.live": "LIVE: %1",
   "tooltip.upcoming": "次戦: %1",
   "tooltip.hint": "左クリック: 試合 · 右クリック: リーグ · 中クリック: 更新",

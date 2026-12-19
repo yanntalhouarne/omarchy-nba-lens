@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for HoopLens helper (config safety, ESPN parsing, live merge, HTTPS checks)."""
+"""Unit tests for NBALens helper (config safety, ESPN parsing, live merge, HTTPS checks)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import unittest
 
 HELPER_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "helpers"))
 sys.path.insert(0, HELPER_DIR)
-import hoop_helper  # noqa: E402
+import nba_helper  # noqa: E402
 
 
 def _make_self_signed_cert(tmp_dir: str) -> tuple[str, str]:
@@ -37,7 +37,7 @@ def _make_self_signed_cert(tmp_dir: str) -> tuple[str, str]:
     return cert, key
 
 
-class HoopHelperTests(unittest.TestCase):
+class NbaHelperTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self._orig_cfg = os.environ.get("XDG_CONFIG_HOME")
@@ -57,7 +57,7 @@ class HoopHelperTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_config_validation_permissions_and_bounds(self) -> None:
-        saved = hoop_helper.save_config(
+        saved = nba_helper.save_config(
             ["lal", "SA", "INVALID", "gs", "NY", "bos", "den", "okc", "mia", "phi", "dal"],
             ["prime", "peacock", "bad_service", "youtube_tv"],
         )
@@ -65,18 +65,18 @@ class HoopHelperTests(unittest.TestCase):
         self.assertEqual(saved["teams"], ["LAL", "SAS", "GSW", "NYK", "BOS", "DEN", "OKC", "MIA"])
         self.assertEqual(saved["myServices"], ["prime", "peacock", "youtube_tv"])
 
-        cfg_file = hoop_helper._config_path()
+        cfg_file = nba_helper._config_path()
         mode = stat.S_IMODE(os.stat(cfg_file).st_mode)
         self.assertEqual(mode, 0o600)
 
-        loaded = hoop_helper.load_config()
+        loaded = nba_helper.load_config()
         self.assertEqual(loaded, saved)
 
     def test_refuses_non_https_and_untrusted_hosts(self) -> None:
         with self.assertRaises(ValueError):
-            hoop_helper.fetch_espn_json("http://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard")
+            nba_helper.fetch_espn_json("http://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard")
         with self.assertRaises(ValueError):
-            hoop_helper.fetch_espn_json("https://evil.example.com/scoreboard")
+            nba_helper.fetch_espn_json("https://evil.example.com/scoreboard")
 
     def test_snapshot_live_merge_dedup_and_broadcasts(self) -> None:
         cert, key = _make_self_signed_cert(self._tmp.name)
@@ -193,7 +193,7 @@ class HoopHelperTests(unittest.TestCase):
         t = threading.Thread(target=httpd.serve_forever, daemon=True)
         t.start()
         try:
-            snap = hoop_helper.build_snapshot(
+            snap = nba_helper.build_snapshot(
                 {"teams": ["LAL", "SAS"], "myServices": ["prime", "peacock"]},
                 force=True,
                 base_url=f"https://127.0.0.1:{port}",

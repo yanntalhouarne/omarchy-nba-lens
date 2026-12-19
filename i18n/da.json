@@ -1,5 +1,5 @@
 {
-  "plugin.name": "HoopLens",
+  "plugin.name": "NBALens",
   "header.unconfigured": "Vælg NBA-hold at følge",
   "header.live": "%1 · %2 live",
   "header.upcoming": "%1 · %2 kommende",
@@ -35,7 +35,7 @@
   "status.live": "LIVE",
   "status.final": "Slut",
   "status.loading": "Henter NBA-program…",
-  "tooltip.unconfigured": "HoopLens — klik for at vælge NBA-hold",
+  "tooltip.unconfigured": "NBALens — klik for at vælge NBA-hold",
   "tooltip.live": "LIVE: %1",
   "tooltip.upcoming": "Næste: %1",
   "tooltip.hint": "Venstreklik: Kampe · Højreklik: Liga · Midterklik: Opdater",
