@@ -473,6 +473,66 @@ class NbaHelperTests(unittest.TestCase):
         self.assertEqual(parsed["east"][0]["diff"], "+6.5")
         self.assertEqual(parsed["west"][0]["abbr"], "GSW")
 
+    def test_png_dimension_bounds_and_header_wall_deadline(self) -> None:
+        # Valid 1x1 PNG passes
+        self.assertTrue(nba_helper._is_valid_bounded_png(MINIMAL_PNG))
+        # Decompression bomb PNG (10000x10000 in IHDR) must be rejected before saving
+        bomb_png = (
+            b"\x89PNG\r\n\x1a\n"
+            b"\x00\x00\x00\rIHDR"
+            + (10000).to_bytes(4, "big")
+            + (10000).to_bytes(4, "big")
+            + b"\x08\x06\x00\x00\x00\x00\x00\x00\x00"
+            + b"\x00" * 120
+        )
+        self.assertFalse(nba_helper._is_valid_bounded_png(bomb_png))
+        self.assertFalse(nba_helper._is_valid_bounded_png(b"\x89PNG\r\n\x1a\nshort"))
+
+        # Slow-drip response headers must be interrupted by wall_deadline
+        cert, key = _make_self_signed_cert(self._tmp.name)
+        stop_evt = threading.Event()
+
+        class SlowHeaderHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                try:
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\n")
+                    self.wfile.flush()
+                    for i in range(40):
+                        if stop_evt.wait(0.15):
+                            return
+                        self.wfile.write(f"X-Drip-{i}: slow\r\n".encode("ascii"))
+                        self.wfile.flush()
+                except OSError:
+                    pass
+
+            def log_message(self, fmt: str, *args) -> None:
+                pass
+
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(cert, key)
+        client_ctx = ssl.create_default_context(cafile=cert)
+
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), SlowHeaderHandler)
+        httpd.socket = server_ctx.wrap_socket(httpd.socket, server_side=True)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        t0 = __import__("time").monotonic()
+        try:
+            with self.assertRaises(TimeoutError):
+                nba_helper._fetch_https_bytes(
+                    f"https://127.0.0.1:{port}/slow",
+                    "127.0.0.1",
+                    ssl_ctx=client_ctx,
+                    wall_deadline=t0 + 0.6,
+                )
+            elapsed = __import__("time").monotonic() - t0
+            self.assertLess(elapsed, 2.0)
+        finally:
+            stop_evt.set()
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

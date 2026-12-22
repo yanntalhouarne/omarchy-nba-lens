@@ -11,7 +11,8 @@ Follow your favorite NBA teams directly from the [Omarchy](https://omarchy.org) 
 - **Direct-to-game watch launcher:** Clicking any game expands a **Watch Service Picker** — **NBA League Pass** opens the exact game player (`nba.com/game/{away}-vs-{home}-{gameId}?watch`), and **Prime Video**, **Peacock**, **ESPN**, **ABC**, **DAZN**, and regional streams open exact per-game broadcast deep links whenever published by the NBA schedule feed (with official service-hub fallback and **YouTube TV**).
 - **In-panel Player Box Score & Team Stats:** Every expanded game includes **Player Stats (`Box Score`)** and **Team Stats** tabs right inside the panel — view full player box scores (`MIN`, `PTS`, `REB`, `AST`, `FG`, `3PT`, `+/-`, starters vs bench, DNP) and quarter-by-quarter linescores + head-to-head team comparison bars (`FG`, `3PT`, `FT`, `Rebounds`, `Assists`, `Steals`, `Blocks`, `Turnovers`, `Pts in Paint`, `Fast Break`, `Biggest Lead`), or season leaders & averages before tip-off.
 - **Star your subscriptions (`My Streaming Services`):** Toggle which streaming services you already pay for so they are highlighted on every game row and sorted first in the watch picker.
-- **Past Games (`Past` tab) & 1-Click YouTube Highlights:** Browse recent completed games with W/L badges, an inline red **`▶ Highlights`** button next to every game (opens YouTube full-game highlights), and expandable **League Pass Replay** (direct game URL) & **ESPN Box Score** links. Turn on `spoilerFree` in settings to hide scores until clicked.
+- **Past Games (`Past` tab) & 1-Click YouTube Highlights:** Browse recent completed games with W/L badges, an inline red **`▶ Highlights`** button next to every game (opens YouTube full-game highlights), and expandable **League Pass Replay** (direct game URL) & **ESPN Box Score** links.
+- **1-Click Hide Scores (Spoiler-Free Mode):** Toggle **`Hide Scores`** right on the main window (or press `H`) to hide live and final scores, W/L badges, bar-pill scores, tooltips, and box scores/team stats until you explicitly click **`Reveal`** on a single game — while still launching League Pass / Replay streams spoiler-free.
 - **Today Around the NBA (`League` tab):** Browse today's entire league slate with live scores, broadcast logos, and click-to-watch launching.
 - **Conference Standings (`Standings` tab):** Full Eastern and Western Conference tables with official team logos, `W-L`, `PCT`, `GB`, `L10`, color-coded `STRK` & `DIFF`, Playoff (`1–6`) and Play-In (`7–10`) cutoff lines, and automatic row highlighting for your followed teams.
 - **Compact Icon or Live Pill in the Bar:** Toggle inline between a minimal basketball icon (tinted orange during live games) and a live score / next matchup pill.
@@ -21,7 +22,7 @@ Follow your favorite NBA teams directly from the [Omarchy](https://omarchy.org) 
 
 - **Fixed HTTPS read-only data sources:** Fetches public NBA JSON strictly from `https://site.api.espn.com` and `https://cdn.nba.com` (refuses HTTP, redirects, and arbitrary hosts; enforces strict system CA TLS verification, wall-clock deadlines, and bounded response/gzip-decompression caps).
 - **Strict watch URL allowlist:** Clicking any streaming or highlights button only launches verified `https://` official domains (`nba.com`, `youtube.com`, `tv.youtube.com`, `peacocktv.com`, `peacocktv.app.link`, `amazon.com`, `primevideo.com`, `espn.com`, `espn.smart.link`, `abc.com`, `nbc.com`, `nbcsports.com`, `hulu.com`, `fubo.tv`, `watch.sling.com`, `dazn.com`, and official RSN hosts).
-- **Local verified logo cache:** Team PNG logos are fetched once from a fixed 30-team table on `https://a.espncdn.com`, verified against PNG magic bytes and a 256 KiB size cap, cached privately (`0600`) in `~/.cache/omarchy/nba-lens/logos/`, and fall back automatically to local color-coded badges when offline. Streaming service icons are drawn locally with QML `Canvas`, and every text sink uses `PlainText` with markup neutralization on tooltips.
+- **Local verified logo cache:** Team PNG logos are fetched once from a fixed 30-team table on `https://a.espncdn.com`, verified against PNG magic bytes, `IHDR` pixel dimensions (`<= 1024×1024`), and a 256 KiB size cap, bounded by wall-clock socket/batch deadlines and explicit QML `sourceSize` limits, cached privately (`0600`) in `~/.cache/omarchy/nba-lens/logos/`, and fall back automatically to local color-coded badges when offline. Streaming service icons are drawn locally with QML `Canvas`, and every text sink uses `PlainText` with markup neutralization on tooltips.
 - **Private atomic local storage:** Followed teams and streaming preferences are stored atomically (`0600`) in `~/.config/omarchy/nba-lens/config.json`.
 
 ## Installation & Removal
@@ -52,7 +53,7 @@ omarchy plugin remove io.github.yanntalhouarne.nba-lens
 | --- | --- | --- |
 | `barDisplay` | `icon` | `icon` (compact basketball icon) or `pill` (live score / next game). Toggleable inside the header. |
 | `refreshIntervalSec` | `60` | Poll interval in seconds (`30`–`900`). |
-| `spoilerFree` | `false` | Hide live & final scores until clicked to reveal. |
+| `spoilerFree` | `false` | Hide live & final scores, W/L badges, bar-pill scores, and box scores until explicitly revealed. Toggleable directly on the main window (`Hide Scores` button or `H`). |
 | `desktopNotifications` | `false` | Send a desktop notification when a followed team tips off live. |
 
 ## License

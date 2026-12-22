@@ -59,6 +59,7 @@ Item {
   signal tabSelected(string tab)
   signal setupToggled()
   signal barDisplayChanged(string mode)
+  signal spoilerFreeToggled(bool enabled)
   signal closeRequested()
   signal refreshRequested()
   signal saveConfigRequested(var teams, var services)
@@ -105,6 +106,9 @@ Item {
   onActiveTabChanged: {
     expandedGameId = ""
     expandedView = "watch"
+  }
+  onSpoilerFreeChanged: {
+    if (spoilerFree) revealedIds = ({})
   }
 
   function _cardRadius() {
@@ -209,6 +213,58 @@ Item {
         popup.tabSelected("standings"); event.accepted = true
       } else if (event.key === Qt.Key_R && !(event.modifiers & Qt.ControlModifier)) {
         popup.refreshRequested(); event.accepted = true
+      } else if (event.key === Qt.Key_H && !(event.modifiers & Qt.ControlModifier)) {
+        popup.spoilerFreeToggled(!popup.spoilerFree); event.accepted = true
+      }
+    }
+  }
+
+  // Reusable main-window "Hide Scores" / "Scores Hidden" spoiler-free toggle pill.
+  Component {
+    id: spoilerToggleComp
+
+    Rectangle {
+      id: spBtn
+      radius: Math.max(2, popup._cardRadius() - 2)
+      color: popup.spoilerFree
+        ? (spMouse.containsMouse ? Qt.rgba(popup.warnCol.r, popup.warnCol.g, popup.warnCol.b, 0.28) : Qt.rgba(popup.warnCol.r, popup.warnCol.g, popup.warnCol.b, 0.17))
+        : (spMouse.containsMouse ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.14) : popup.cardBg)
+      border.width: Style.spacing.hairline
+      border.color: popup.spoilerFree
+        ? Qt.rgba(popup.warnCol.r, popup.warnCol.g, popup.warnCol.b, 0.72)
+        : (spMouse.containsMouse ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.55) : popup.cardBorder)
+      implicitWidth: spRow.implicitWidth + Style.space(12)
+      implicitHeight: Style.space(22)
+
+      Row {
+        id: spRow
+        anchors.centerIn: parent
+        spacing: Style.space(4)
+
+        PlainText {
+          text: popup.spoilerFree ? "󰈉" : "󰈈"
+          color: popup.spoilerFree ? popup.warnCol : (spMouse.containsMouse ? popup.accent : popup.muted)
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          anchors.verticalCenter: parent.verticalCenter
+        }
+
+        PlainText {
+          text: popup.spoilerFree ? popup.strings.t("action.scoresHidden") : popup.strings.t("action.hideScores")
+          color: popup.spoilerFree ? popup.warnCol : (spMouse.containsMouse ? popup.fg : popup.muted)
+          font.family: Style.font.family
+          font.pixelSize: Math.max(9, Style.font.caption - 1)
+          font.bold: popup.spoilerFree
+          anchors.verticalCenter: parent.verticalCenter
+        }
+      }
+
+      MouseArea {
+        id: spMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: popup.spoilerFreeToggled(!popup.spoilerFree)
       }
     }
   }
@@ -277,10 +333,10 @@ Item {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-              if (gCard.isPost && gCard.hideScore) {
-                popup._revealScore(gCard.gid)
-              } else if (gCard.showWatchPicker) {
+              if (gCard.showWatchPicker) {
                 popup._toggleExpanded(gCard.gid)
+              } else if (gCard.hideScore) {
+                popup._revealScore(gCard.gid)
               }
             }
           }
@@ -479,13 +535,48 @@ Item {
                 onClicked: popup.openWatchRequested(Model.buildYoutubeHighlightsUrl(gCard.modelData), "YouTube Highlights")
               }
 
-              PlainText {
+              // Explicit per-game Reveal pill when Hide Scores is active (never spoils on card click)
+              Rectangle {
                 visible: gCard.hideScore
-                text: strings.t("results.spoilerHint")
-                color: popup.accent
-                font.family: Style.font.family
-                font.pixelSize: Math.max(8, Style.font.caption - 2)
+                z: 6
+                radius: Style.space(3)
+                color: revMouse.containsMouse
+                  ? Qt.rgba(popup.warnCol.r, popup.warnCol.g, popup.warnCol.b, 0.25)
+                  : Qt.rgba(popup.warnCol.r, popup.warnCol.g, popup.warnCol.b, 0.13)
+                border.width: Style.spacing.hairline
+                border.color: Qt.rgba(popup.warnCol.r, popup.warnCol.g, popup.warnCol.b, 0.60)
+                implicitWidth: revRow.implicitWidth + Style.space(10)
+                implicitHeight: Style.space(18)
                 Layout.alignment: Qt.AlignVCenter
+
+                Row {
+                  id: revRow
+                  anchors.centerIn: parent
+                  spacing: Style.space(4)
+                  PlainText {
+                    text: "󰈈"
+                    color: popup.warnCol
+                    font.family: Style.font.family
+                    font.pixelSize: Math.max(9, Style.font.caption - 1)
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                  PlainText {
+                    text: popup.strings.t("action.reveal")
+                    color: popup.warnCol
+                    font.family: Style.font.family
+                    font.pixelSize: Math.max(8, Style.font.caption - 2)
+                    font.bold: true
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                }
+
+                MouseArea {
+                  id: revMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: popup._revealScore(gCard.gid)
+                }
               }
 
               Item { Layout.fillWidth: true }
@@ -663,9 +754,61 @@ Item {
             }
           }
 
+          // Mode 2 & 3: Spoiler guard when Hide Scores is active on live/finished games
+          Rectangle {
+            visible: (popup.expandedView === "players" || popup.expandedView === "teams") && gCard.hideScore
+            width: parent.width
+            implicitHeight: guardRow.implicitHeight + Style.space(18)
+            radius: Math.max(2, popup._cardRadius() - 2)
+            color: Qt.rgba(popup.warnCol.r, popup.warnCol.g, popup.warnCol.b, 0.09)
+            border.width: Style.spacing.hairline
+            border.color: Qt.rgba(popup.warnCol.r, popup.warnCol.g, popup.warnCol.b, 0.42)
+
+            RowLayout {
+              id: guardRow
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.margins: Style.space(9)
+              spacing: Style.space(8)
+
+              PlainText {
+                text: "󰈉"
+                color: popup.warnCol
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+
+              PlainText {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: popup.strings.t("stats.spoilerGuard")
+                color: popup.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+
+              Button {
+                text: popup.strings.t("action.revealStats")
+                iconText: "󰈈"
+                fontSize: Math.max(8, Style.font.caption - 2)
+                iconSize: Math.max(9, Style.font.caption - 1)
+                bordered: true
+                horizontalPadding: Style.space(8)
+                verticalPadding: Style.space(3)
+                foreground: popup.warnCol
+                accent: popup.warnCol
+                onClicked: {
+                  popup._revealScore(gCard.gid)
+                  if (gCard.espnEventId) popup.gameStatsRequested(gCard.espnEventId, false)
+                }
+              }
+            }
+          }
+
           // Mode 2 & 3: In-panel Player Box Score & Team Stats
           GameStatsView {
-            visible: popup.expandedView === "players" || popup.expandedView === "teams"
+            visible: (popup.expandedView === "players" || popup.expandedView === "teams") && !gCard.hideScore
             width: parent.width
             strings: popup.strings
             mode: popup.expandedView === "teams" ? "teams" : "players"
@@ -1195,6 +1338,10 @@ Item {
           font.family: Style.font.family
           font.pixelSize: Math.max(8, Style.font.caption - 2)
         }
+        Loader {
+          sourceComponent: spoilerToggleComp
+          Layout.alignment: Qt.AlignVCenter
+        }
       }
 
       Rectangle {
@@ -1268,6 +1415,10 @@ Item {
           font.family: Style.font.family
           font.pixelSize: Math.max(8, Style.font.caption - 2)
         }
+        Loader {
+          sourceComponent: spoilerToggleComp
+          Layout.alignment: Qt.AlignVCenter
+        }
       }
 
       Rectangle {
@@ -1340,6 +1491,10 @@ Item {
           color: Qt.rgba(popup.muted.r, popup.muted.g, popup.muted.b, 0.80)
           font.family: Style.font.family
           font.pixelSize: Math.max(8, Style.font.caption - 2)
+        }
+        Loader {
+          sourceComponent: spoilerToggleComp
+          Layout.alignment: Qt.AlignVCenter
         }
       }
 

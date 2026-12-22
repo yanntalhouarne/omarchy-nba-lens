@@ -36,11 +36,14 @@ Item {
     : (compact ? Style.space(34) : Style.space(40))
   implicitHeight: compact ? Style.space(24) : Style.space(28)
 
+  readonly property int decodePx: Math.max(48, Math.min(96, Math.ceil((compact ? Style.space(24) : Style.space(28)) * 2)))
+
   Image {
     id: logoImg
     anchors.centerIn: parent
     width: badge.compact ? Style.space(24) : Style.space(28)
     height: width
+    sourceSize: Qt.size(badge.decodePx, badge.decodePx)
     source: badge.resolvedLogoUrl
     asynchronous: true
     cache: true

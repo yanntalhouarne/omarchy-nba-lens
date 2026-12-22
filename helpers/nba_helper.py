@@ -15,13 +15,17 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime
+import http.client
 import json
 import os
 import re
+import socket
 import ssl
 import stat
+import struct
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -39,6 +43,8 @@ LOGO_CDN_HOST = "a.espncdn.com"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 12 * 1024 * 1024
 MAX_LOGO_BYTES = 256 * 1024
+MAX_LOGO_DIMENSION = 1024
+MAX_LOGO_PIXELS = 1024 * 1024
 MAX_CONFIG_BYTES = 16 * 1024
 MAX_FOLLOWED_TEAMS = 8
 SCHEDULE_CACHE_TTL_SEC = 120
@@ -48,6 +54,7 @@ STATS_POST_CACHE_TTL_SEC = 3600
 STANDINGS_CACHE_TTL_SEC = 300
 REQUEST_TIMEOUT_SEC = 8.0
 WALL_DEADLINE_SEC = 12.0
+LOGO_BATCH_DEADLINE_SEC = 18.0
 
 TEAM_ESPN_IDS: dict[str, int] = {
     "ATL": 1,  "BOS": 2,  "BKN": 17, "CHA": 30, "CHI": 4,
@@ -290,6 +297,90 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, "Redirects refused", headers, fp)
 
 
+class _DeadlineHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that enforces a true wall-clock deadline across connect, headers, and body."""
+
+    def __init__(self, host, port=None, *, deadline: float, timeout=REQUEST_TIMEOUT_SEC, context=None, **kwargs):
+        remaining = max(0.05, deadline - time.monotonic())
+        super().__init__(host, port=port, timeout=min(timeout, remaining), context=context, **kwargs)
+        self._deadline = deadline
+        self._timed_out = False
+        self._abort_timer: threading.Timer | None = None
+
+    def _start_deadline_timer(self) -> None:
+        self._cancel_deadline_timer()
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            self._timed_out = True
+            self._abort_socket()
+            raise TimeoutError("Request exceeded wall-clock deadline")
+        timer = threading.Timer(remaining, self._on_deadline)
+        timer.daemon = True
+        self._abort_timer = timer
+        timer.start()
+
+    def _cancel_deadline_timer(self) -> None:
+        timer = self._abort_timer
+        self._abort_timer = None
+        if timer is not None:
+            timer.cancel()
+
+    def _abort_socket(self) -> None:
+        sock = self.sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def _on_deadline(self) -> None:
+        self._timed_out = True
+        self._abort_socket()
+
+    def connect(self) -> None:
+        self._start_deadline_timer()
+        super().connect()
+        if self.sock is not None:
+            rem = self._deadline - time.monotonic()
+            if rem <= 0:
+                self._timed_out = True
+                self._abort_socket()
+                raise TimeoutError("Request exceeded wall-clock deadline")
+            self.sock.settimeout(min(REQUEST_TIMEOUT_SEC, rem))
+
+    def getresponse(self):
+        if self._timed_out or time.monotonic() > self._deadline:
+            self._timed_out = True
+            self._abort_socket()
+            raise TimeoutError("Response headers exceeded wall-clock deadline")
+        if self.sock is not None:
+            rem = max(0.05, self._deadline - time.monotonic())
+            self.sock.settimeout(min(REQUEST_TIMEOUT_SEC, rem))
+        return super().getresponse()
+
+    def close(self) -> None:
+        self._cancel_deadline_timer()
+        super().close()
+
+
+class _DeadlineHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, *, context: ssl.SSLContext, deadline: float):
+        super().__init__(context=context)
+        self._deadline = deadline
+        self.last_conn: _DeadlineHTTPSConnection | None = None
+
+    def https_open(self, req):
+        def _factory(host, **kwargs):
+            conn = _DeadlineHTTPSConnection(host, deadline=self._deadline, context=self._context, **kwargs)
+            self.last_conn = conn
+            return conn
+        return self.do_open(_factory, req)
+
+
 def _fetch_https_bytes(
     url: str,
     allowed_host: str,
@@ -297,6 +388,7 @@ def _fetch_https_bytes(
     max_bytes: int = MAX_RESPONSE_BYTES,
     extra_headers: dict[str, str] | None = None,
     ssl_ctx: ssl.SSLContext | None = None,
+    wall_deadline: float | None = None,
 ) -> tuple[bytes, dict[str, str]]:
     parsed = urllib.parse.urlparse(url)
     if (
@@ -307,32 +399,46 @@ def _fetch_https_bytes(
     ):
         raise ValueError(f"Refused URL outside fixed HTTPS origin: {url}")
 
+    deadline = wall_deadline if wall_deadline is not None else (time.monotonic() + WALL_DEADLINE_SEC)
+    remaining_total = deadline - time.monotonic()
+    if remaining_total <= 0:
+        raise TimeoutError("Response exceeded wall-clock deadline")
+
     ctx = ssl_ctx if ssl_ctx is not None else ssl.create_default_context()
+    https_handler = _DeadlineHTTPSHandler(context=ctx, deadline=deadline)
     opener = urllib.request.build_opener(
-        urllib.request.HTTPSHandler(context=ctx),
+        https_handler,
         _NoRedirectHandler(),
     )
-    headers = {"User-Agent": "NBALens/1.1 (+https://github.com/yanntalhouarne/omarchy-nba-lens)"}
+    headers = {"User-Agent": "NBALens/1.3 (+https://github.com/yanntalhouarne/omarchy-nba-lens)"}
     if extra_headers:
         headers.update(extra_headers)
     req = urllib.request.Request(url, headers=headers, method="GET")
 
-    deadline = time.monotonic() + WALL_DEADLINE_SEC
     buf = bytearray()
-    with opener.open(req, timeout=REQUEST_TIMEOUT_SEC) as resp:
-        resp_headers = {k.lower(): v for k, v in resp.headers.items()}
-        while True:
-            if time.monotonic() > deadline:
-                raise TimeoutError("Response exceeded wall-clock deadline")
-            remaining = max_bytes - len(buf)
-            if remaining <= 0:
-                raise ValueError("Response exceeded size cap")
-            chunk = resp.read1(min(65536, remaining + 1)) if hasattr(resp, "read1") else resp.read(min(65536, remaining + 1))
-            if not chunk:
-                break
-            buf.extend(chunk)
-            if len(buf) > max_bytes:
-                raise ValueError("Response exceeded size cap")
+    try:
+        with opener.open(req, timeout=min(REQUEST_TIMEOUT_SEC, max(0.05, remaining_total))) as resp:
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            while True:
+                rem_sec = deadline - time.monotonic()
+                if rem_sec <= 0:
+                    raise TimeoutError("Response exceeded wall-clock deadline")
+                remaining = max_bytes - len(buf)
+                if remaining <= 0:
+                    raise ValueError("Response exceeded size cap")
+                chunk = resp.read1(min(65536, remaining + 1)) if hasattr(resp, "read1") else resp.read(min(65536, remaining + 1))
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if len(buf) > max_bytes:
+                    raise ValueError("Response exceeded size cap")
+    except Exception:
+        if https_handler.last_conn is not None and https_handler.last_conn._timed_out:
+            raise TimeoutError("Response exceeded wall-clock deadline") from None
+        raise
+    finally:
+        if https_handler.last_conn is not None:
+            https_handler.last_conn._cancel_deadline_timer()
     return bytes(buf), resp_headers
 
 
@@ -504,17 +610,41 @@ def _load_nba_deeplink_index(
         return {}
 
 
+def _is_valid_bounded_png(raw: bytes) -> bool:
+    """Validate PNG signature and IHDR pixel dimensions to prevent decoded memory bombs."""
+    if len(raw) < 24:
+        return False
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    if raw[12:16] != b"IHDR":
+        return False
+    width, height = struct.unpack(">II", raw[16:24])
+    if width < 1 or height < 1:
+        return False
+    if width > MAX_LOGO_DIMENSION or height > MAX_LOGO_DIMENSION:
+        return False
+    if width * height > MAX_LOGO_PIXELS:
+        return False
+    return True
+
+
+def _is_valid_cached_logo(path: str) -> bool:
+    try:
+        st = os.lstat(path)
+        if not (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and 100 < st.st_size <= MAX_LOGO_BYTES):
+            return False
+    except OSError:
+        return False
+    head = _open_private_read(path, 32)
+    return bool(head and _is_valid_bounded_png(head))
+
+
 def _count_cached_logos() -> tuple[str, int]:
     ldir = _logos_dir()
     ready = 0
     for code in TEAM_ESPN_IDS:
-        p = os.path.join(ldir, f"{code}.png")
-        try:
-            st = os.lstat(p)
-            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_size > 100:
-                ready += 1
-        except OSError:
-            pass
+        if _is_valid_cached_logo(os.path.join(ldir, f"{code}.png")):
+            ready += 1
     return ldir, ready
 
 
@@ -524,6 +654,7 @@ def ensure_team_logos(
     logo_base_url: str | None = None,
     allow_test_host: str | None = None,
     ssl_ctx: ssl.SSLContext | None = None,
+    batch_deadline_sec: float = LOGO_BATCH_DEADLINE_SEC,
 ) -> tuple[str, int]:
     ldir = _logos_dir()
     os.makedirs(ldir, mode=0o700, exist_ok=True)
@@ -536,14 +667,9 @@ def ensure_team_logos(
             unique_codes.append(c)
 
     for c in unique_codes:
-        p = os.path.join(ldir, f"{c}.png")
-        try:
-            st = os.lstat(p)
-            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_size > 100:
-                ready += 1
-                continue
-        except OSError:
-            pass
+        if _is_valid_cached_logo(os.path.join(ldir, f"{c}.png")):
+            ready += 1
+            continue
         missing.append(c)
 
     if not missing:
@@ -551,8 +677,11 @@ def ensure_team_logos(
 
     base = (logo_base_url or f"https://{LOGO_CDN_HOST}/i/teamlogos/nba/500").rstrip("/")
     host = allow_test_host or LOGO_CDN_HOST
+    batch_deadline = time.monotonic() + max(0.5, float(batch_deadline_sec))
 
     def _download_one(code: str) -> bool:
+        if time.monotonic() >= batch_deadline:
+            return False
         slug = TEAM_LOGO_SLUGS.get(code)
         if not slug:
             return False
@@ -564,8 +693,9 @@ def ensure_team_logos(
                 max_bytes=MAX_LOGO_BYTES,
                 extra_headers={"Accept": "image/png"},
                 ssl_ctx=ssl_ctx,
+                wall_deadline=min(batch_deadline, time.monotonic() + WALL_DEADLINE_SEC),
             )
-            if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            if not _is_valid_bounded_png(raw):
                 return False
             _write_private_atomic(os.path.join(ldir, f"{code}.png"), raw)
             return True
@@ -573,9 +703,14 @@ def ensure_team_logos(
             return False
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        for ok in pool.map(_download_one, missing):
-            if ok:
-                ready += 1
+        futs = [pool.submit(_download_one, code) for code in missing]
+        for fut in futs:
+            rem = max(0.0, batch_deadline - time.monotonic())
+            try:
+                if fut.result(timeout=rem + 0.25):
+                    ready += 1
+            except Exception:
+                fut.cancel()
     return ldir, ready
 
 

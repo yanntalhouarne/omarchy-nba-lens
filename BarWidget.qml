@@ -16,10 +16,11 @@ BarWidget {
   property bool setupOpen: false
   property bool demoMode: false
   property string previewBarDisplay: ""
+  property int previewSpoilerFree: -1
 
   readonly property string barDisplayMode: previewBarDisplay || String(setting("barDisplay", "icon") || "icon")
   readonly property int refreshIntervalSec: Math.max(30, Math.min(900, Math.round(Number(setting("refreshIntervalSec", 60)) || 60)))
-  readonly property bool spoilerFree: setting("spoilerFree", false) === true
+  readonly property bool spoilerFree: previewSpoilerFree >= 0 ? (previewSpoilerFree === 1) : (setting("spoilerFree", false) === true)
   readonly property bool desktopNotifications: setting("desktopNotifications", false) === true
 
   property bool configured: false
@@ -100,6 +101,15 @@ BarWidget {
     _persistPatch({ barDisplay: next })
   }
 
+  function setSpoilerFree(enabled) {
+    var next = Boolean(enabled)
+    if (demoMode) {
+      previewSpoilerFree = next ? 1 : 0
+      return
+    }
+    _persistPatch({ spoilerFree: next })
+  }
+
   function _applySnapshot(d) {
     root.configured = Boolean(d.configured)
     if (Array.isArray(d.teams)) root.followedTeams = d.teams
@@ -155,6 +165,7 @@ BarWidget {
     logosProc.buf = ""
     logosProc.command = ["python3", "-B", helperPath, "ensure-logos"]
     logosProc.running = true
+    logosWatchdog.restart()
   }
 
   function refreshSnapshot(force) {
@@ -259,6 +270,7 @@ BarWidget {
     saveWatchdog.stop()
     statsWatchdog.stop()
     standingsWatchdog.stop()
+    logosWatchdog.stop()
     if (statusProc.running) statusProc.running = false
     if (logosProc.running) logosProc.running = false
     if (snapshotProc.running) snapshotProc.running = false
@@ -332,6 +344,17 @@ BarWidget {
   }
 
   Timer {
+    id: logosWatchdog
+    interval: 25000
+    repeat: false
+    onTriggered: {
+      if (logosProc.running) {
+        logosProc.running = false
+      }
+    }
+  }
+
+  Timer {
     id: toastTimer
     interval: 3500
     repeat: false
@@ -377,6 +400,7 @@ BarWidget {
       onRead: function(chunk) { logosProc.buf += chunk }
     }
     onExited: function(code) {
+      logosWatchdog.stop()
       var raw = logosProc.buf.trim()
       logosProc.buf = ""
       if (code === 0 && raw) {
@@ -679,6 +703,7 @@ BarWidget {
       }
       onSetupToggled: function() { root.setupOpen = !root.setupOpen }
       onBarDisplayChanged: function(mode) { root.setBarDisplay(mode) }
+      onSpoilerFreeToggled: function(enabled) { root.setSpoilerFree(enabled) }
       onCloseRequested: root.close()
       onRefreshRequested: root.refreshSnapshot(true)
       onSaveConfigRequested: function(teams, svcs) { root.saveConfig(teams, svcs) }
