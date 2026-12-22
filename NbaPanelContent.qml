@@ -55,6 +55,7 @@ Item {
   property bool searchingPlayers: false
   property bool playerDropdownOpen: false
   property var selectedPlayer: null
+  property bool playerDetailOpen: false
   property bool loadingPlayer: false
   property string playerError: ""
   property var recentPlayers: []
@@ -79,6 +80,8 @@ Item {
   signal playerSearchCleared()
   signal playerDropdownClosed()
   signal playerStatsRequested(string athleteId, bool force)
+  signal playerDetailOpened()
+  signal playerDetailClosed()
   signal openPlayerRequested(string athleteId, string playerName)
   signal clearRecentPlayersRequested()
 
@@ -121,6 +124,9 @@ Item {
   onActiveTabChanged: {
     expandedGameId = ""
     expandedView = "watch"
+  }
+  onPlayerDetailOpenChanged: {
+    if (playerDetailOpen && open) keySink.forceActiveFocus()
   }
   onSpoilerFreeChanged: {
     if (spoilerFree) revealedIds = ({})
@@ -207,12 +213,14 @@ Item {
 
   Item {
     id: keySink
-    focus: popup.open && popup.activeTab !== "players"
+    focus: popup.open && (popup.activeTab !== "players" || popup.playerDetailOpen)
     Keys.onPressed: function(event) {
-      if (playerSearchView.searchFocused) return
+      if (playerSearchView.visible && playerSearchView.searchFocused) return
       if (event.key === Qt.Key_Escape) {
         if (popup.configured && popup.setupOpen) {
           popup.setupToggled()
+        } else if (popup.activeTab === "players" && popup.playerDetailOpen) {
+          popup.playerDetailClosed()
         } else if (popup.expandedGameId !== "") {
           popup.expandedGameId = ""
         } else {
@@ -844,7 +852,6 @@ Item {
             cardBg: popup.cardBg
             cardBorder: popup.cardBorder
             onRetryRequested: popup.gameStatsRequested(gCard.espnEventId, true)
-            onOpenWebRequested: function(u, lbl) { popup.openWatchRequested(u, lbl) }
             onPlayerClicked: function(aid, pname) { popup.openPlayerRequested(aid, pname) }
           }
         }
@@ -1597,8 +1604,8 @@ Item {
     // ==================== TAB 5: PLAYER SEASON AVERAGES LOOKUP ====================
     PlayerSearchView {
       id: playerSearchView
-      visible: !popup.showSetupDrawer && popup.activeTab === "players"
-      active: popup.open && !popup.showSetupDrawer && popup.activeTab === "players"
+      visible: !popup.showSetupDrawer && popup.activeTab === "players" && !(popup.playerDetailOpen && popup.selectedPlayer)
+      active: popup.open && !popup.showSetupDrawer && popup.activeTab === "players" && !(popup.playerDetailOpen && popup.selectedPlayer)
       width: parent.width
       strings: popup.strings
       searchQuery: popup.playerSearchQuery
@@ -1623,7 +1630,31 @@ Item {
       onSearchCleared: popup.playerSearchCleared()
       onDropdownClosed: popup.playerDropdownClosed()
       onPlayerRequested: function(aid, force) { popup.playerStatsRequested(aid, force) }
+      onPlayerDetailRequested: popup.playerDetailOpened()
       onClearRecentRequested: popup.clearRecentPlayersRequested()
+    }
+
+    // ==================== TAB 5 SUBPAGE: FULL PLAYER DETAIL & LAST 10 GAMES ====================
+    PlayerDetailView {
+      id: playerDetailView
+      visible: !popup.showSetupDrawer && popup.activeTab === "players" && popup.playerDetailOpen && Boolean(popup.selectedPlayer)
+      width: parent.width
+      strings: popup.strings
+      player: popup.selectedPlayer
+      loading: popup.loadingPlayer
+      errorText: popup.playerError
+      logoDir: popup.logoDir
+      logosVersion: popup.logosVersion
+      fg: popup.fg
+      muted: popup.muted
+      accent: popup.accent
+      okCol: popup.okCol
+      warnCol: popup.warnCol
+      critCol: popup.critCol
+      cardBg: popup.cardBg
+      cardBorder: popup.cardBorder
+      onBackRequested: popup.playerDetailClosed()
+      onRefreshRequested: function(aid) { popup.playerStatsRequested(aid, true) }
       onOpenWebRequested: function(u, lbl) { popup.openWatchRequested(u, lbl) }
     }
   }

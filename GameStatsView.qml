@@ -26,7 +26,6 @@ Item {
   property color cardBorder: Qt.rgba(1, 1, 1, 0.11)
 
   signal retryRequested()
-  signal openWebRequested(string url, string label)
   signal playerClicked(string athleteId, string playerName)
 
   property string selectedSide: defaultSide
@@ -280,7 +279,7 @@ Item {
                     anchors.rightMargin: Style.space(6)
                     spacing: Style.space(4)
 
-                    // Starter dot + Player Name + Position + BR badge
+                    // Starter dot + Player Name + Position
                     RowLayout {
                       Layout.fillWidth: true
                       spacing: Style.space(4)
@@ -311,16 +310,6 @@ Item {
                         font.family: Style.font.family
                         font.pixelSize: Math.max(8, Style.font.caption - 2)
                         Layout.alignment: Qt.AlignVCenter
-                      }
-                      BRefBadge {
-                        visible: Boolean(modelData.brefUrl)
-                        z: 6
-                        compact: true
-                        themeAccent: root.accent
-                        themeFg: root.fg
-                        themeMuted: root.muted
-                        Layout.alignment: Qt.AlignVCenter
-                        onClicked: root.openWebRequested(String(modelData.brefUrl || ""), String(modelData.fullName || modelData.name || "Basketball-Reference"))
                       }
                     }
 
@@ -461,16 +450,6 @@ Item {
                         font.family: Style.font.family
                         font.pixelSize: Math.max(9, Style.font.caption - 1)
                         font.bold: true
-                      }
-                      BRefBadge {
-                        visible: Boolean(modelData.brefUrl)
-                        z: 6
-                        compact: true
-                        themeAccent: root.accent
-                        themeFg: root.fg
-                        themeMuted: root.muted
-                        Layout.alignment: Qt.AlignVCenter
-                        onClicked: root.openWebRequested(String(modelData.brefUrl || ""), String(modelData.fullName || modelData.name || "Basketball-Reference"))
                       }
                     }
                   }

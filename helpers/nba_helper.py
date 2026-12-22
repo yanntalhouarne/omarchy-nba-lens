@@ -1773,11 +1773,214 @@ def search_players(
     }
 
 
+def _parse_stats_split(
+    vals: list[Any],
+    idx_map: dict[str, int],
+    *,
+    label: str,
+    season_name: str = "",
+) -> dict[str, str]:
+    if not isinstance(vals, list) or not vals:
+        return {}
+
+    def get_col(key: str) -> str:
+        i = idx_map.get(key)
+        if i is None or i >= len(vals):
+            return "-"
+        v = _trunc(vals[i], 10)
+        return v if v else "-"
+
+    gp = get_col("GP")
+    if gp in ("", "-", "0"):
+        return {}
+
+    return {
+        "label": _trunc(label, 24),
+        "season": _trunc(season_name, 16),
+        "gp": gp,
+        "min": get_col("MIN"),
+        "pts": get_col("PTS"),
+        "reb": get_col("REB"),
+        "ast": get_col("AST"),
+        "stl": get_col("STL"),
+        "blk": get_col("BLK"),
+        "to": get_col("TO"),
+        "pf": get_col("PF"),
+        "fgPct": get_col("FG%"),
+        "tpPct": get_col("3P%"),
+        "ftPct": get_col("FT%"),
+    }
+
+
+def _parse_stats_seasons(stats_raw: dict[str, Any]) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """Extract (season, lastSeason, career) per-game average splits from ESPN /stats or /overview."""
+    if not isinstance(stats_raw, dict):
+        return {}, {}, {}
+
+    # Primary path: /athletes/{id}/stats response with categories[].name == "averages"
+    cats = stats_raw.get("categories")
+    if isinstance(cats, list) and cats:
+        avg_cat = None
+        for c in cats:
+            if isinstance(c, dict) and str(c.get("name") or "").lower() == "averages":
+                avg_cat = c
+                break
+        if avg_cat is None:
+            for c in cats:
+                if isinstance(c, dict) and isinstance(c.get("labels"), list):
+                    avg_cat = c
+                    break
+        if isinstance(avg_cat, dict):
+            labels = [str(lb or "").strip().upper() for lb in (avg_cat.get("labels") or [])]
+            idx_map = {lb: i for i, lb in enumerate(labels)}
+
+            # Group rows by season year; prefer combined Totals row when a player changed teams mid-season.
+            by_year: dict[int, tuple[int, int, str, list[Any]]] = {}
+            for row in avg_cat.get("statistics") or []:
+                if not isinstance(row, dict):
+                    continue
+                s_obj = row.get("season") if isinstance(row.get("season"), dict) else {}
+                year = _parse_int_safe(s_obj.get("year"))
+                if year < 1946 or year > 2100:
+                    continue
+                vals = row.get("stats") if isinstance(row.get("stats"), list) else []
+                if not vals:
+                    continue
+                gp_idx = idx_map.get("GP")
+                gp_num = _parse_int_safe(vals[gp_idx]) if (gp_idx is not None and gp_idx < len(vals)) else 0
+                if gp_num <= 0:
+                    continue
+                slug = str(row.get("teamSlug") or "").lower()
+                is_totals = 1 if (row.get("teamId") is None or "totals" in slug) else 0
+                s_disp = _trunc(s_obj.get("displayName") or str(year), 16)
+                cand = (is_totals, gp_num, s_disp, vals)
+                prev = by_year.get(year)
+                if prev is None or (cand[0], cand[1]) > (prev[0], prev[1]):
+                    by_year[year] = cand
+
+            years_sorted = sorted(by_year.keys())
+            season_stats: dict[str, str] = {}
+            last_season_stats: dict[str, str] = {}
+            if years_sorted:
+                _, _, cur_disp, cur_vals = by_year[years_sorted[-1]]
+                season_stats = _parse_stats_split(cur_vals, idx_map, label="Regular Season", season_name=cur_disp)
+            if len(years_sorted) >= 2:
+                _, _, prev_disp, prev_vals = by_year[years_sorted[-2]]
+                last_season_stats = _parse_stats_split(prev_vals, idx_map, label="Last Season", season_name=prev_disp)
+
+            career_vals = avg_cat.get("totals") if isinstance(avg_cat.get("totals"), list) else []
+            career_stats = _parse_stats_split(career_vals, idx_map, label="Career", season_name="Career")
+            return season_stats, last_season_stats, career_stats
+
+    # Fallback path: /athletes/{id}/overview statistics.splits format
+    stats_block = stats_raw.get("statistics") if isinstance(stats_raw.get("statistics"), dict) else {}
+    labels = [str(lb or "").strip().upper() for lb in (stats_block.get("labels") or [])]
+    idx_map = {lb: i for i, lb in enumerate(labels)}
+    season_stats = {}
+    career_stats = {}
+    for sp in stats_block.get("splits") or []:
+        if not isinstance(sp, dict):
+            continue
+        sp_name = str(sp.get("displayName") or "").lower()
+        vals = sp.get("stats") if isinstance(sp.get("stats"), list) else []
+        if "career" in sp_name and not career_stats:
+            career_stats = _parse_stats_split(vals, idx_map, label="Career", season_name="Career")
+        elif not season_stats:
+            season_stats = _parse_stats_split(vals, idx_map, label=str(sp.get("displayName") or "Regular Season"))
+    return season_stats, {}, career_stats
+
+
+def parse_player_gamelog(gamelog_raw: dict[str, Any] | None, limit: int = 10) -> list[dict[str, Any]]:
+    """Parse up to `limit` most recent Regular Season / Postseason games from ESPN /gamelog."""
+    if not isinstance(gamelog_raw, dict):
+        return []
+
+    labels = [str(lb or "").strip().upper() for lb in (gamelog_raw.get("labels") or [])]
+    idx_map = {lb: i for i, lb in enumerate(labels)}
+    events_meta = gamelog_raw.get("events") if isinstance(gamelog_raw.get("events"), dict) else {}
+
+    rows: list[tuple[int, int, dict[str, Any]]] = []
+    seen_ids: set[str] = set()
+    seq = 0
+
+    for st in gamelog_raw.get("seasonTypes") or []:
+        if not isinstance(st, dict):
+            continue
+        st_name = str(st.get("displayName") or "").lower()
+        if "preseason" in st_name:
+            continue
+        for cat in st.get("categories") or []:
+            if not isinstance(cat, dict):
+                continue
+            cat_name = str(cat.get("displayName") or "").lower()
+            if "preseason" in cat_name:
+                continue
+            for ev in cat.get("events") or []:
+                if not isinstance(ev, dict):
+                    continue
+                eid = str(ev.get("eventId") or "").strip()
+                if not eid or eid in seen_ids:
+                    continue
+                vals = ev.get("stats") if isinstance(ev.get("stats"), list) else []
+                if not vals:
+                    continue
+                seen_ids.add(eid)
+                meta = events_meta.get(eid) if isinstance(events_meta.get(eid), dict) else {}
+                epoch = _parse_iso_epoch(meta.get("gameDate"))
+                opp_obj = meta.get("opponent") if isinstance(meta.get("opponent"), dict) else {}
+                opp_raw = str(opp_obj.get("abbreviation") or "").upper()
+                opp = _norm_code(opp_raw) or _trunc(opp_raw, 6)
+                at_vs_raw = str(meta.get("atVs") or "").strip().lower()
+                at_vs = "@" if at_vs_raw == "@" else "vs"
+                res_raw = str(meta.get("gameResult") or "").strip().upper()
+                result = res_raw if res_raw in ("W", "L") else ""
+                score = _trunc(meta.get("score") or "", 16)
+
+                def get_col(key: str) -> str:
+                    i = idx_map.get(key)
+                    if i is None or i >= len(vals):
+                        return "-"
+                    v = _trunc(vals[i], 10)
+                    return v if v else "-"
+
+                rows.append((
+                    epoch,
+                    seq,
+                    {
+                        "eventId": _trunc(eid, 20),
+                        "epochSec": epoch,
+                        "atVs": at_vs,
+                        "opponent": opp,
+                        "result": result,
+                        "score": score,
+                        "min": get_col("MIN"),
+                        "pts": get_col("PTS"),
+                        "reb": get_col("REB"),
+                        "ast": get_col("AST"),
+                        "stl": get_col("STL"),
+                        "blk": get_col("BLK"),
+                        "to": get_col("TO"),
+                        "fg": get_col("FG"),
+                        "fgPct": get_col("FG%"),
+                        "tp": get_col("3PT"),
+                        "tpPct": get_col("3P%"),
+                        "ft": get_col("FT"),
+                        "ftPct": get_col("FT%"),
+                    },
+                ))
+                seq += 1
+
+    rows.sort(key=lambda item: (-item[0], item[1]))
+    cap = max(1, min(20, int(limit)))
+    return [item[2] for item in rows[:cap]]
+
+
 def parse_player_profile(
     athlete_id: str,
     bio_raw: dict[str, Any],
-    overview_raw: dict[str, Any],
+    stats_raw: dict[str, Any],
     bref_index: dict[str, Any] | None = None,
+    gamelog_raw: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     ath = bio_raw.get("athlete") if isinstance(bio_raw.get("athlete"), dict) else {}
     name = _trunc(ath.get("displayName") or ath.get("fullName") or "", 40)
@@ -1791,50 +1994,8 @@ def parse_player_profile(
     age = _parse_int_safe(ath.get("age")) if ath.get("age") is not None else 0
     active = bool(ath.get("active", True))
 
-    stats_block = overview_raw.get("statistics") if isinstance(overview_raw.get("statistics"), dict) else {}
-    labels = [str(lb or "").strip().upper() for lb in (stats_block.get("labels") or [])]
-    idx_map = {lb: i for i, lb in enumerate(labels)}
-
-    def parse_split(sp: dict[str, Any] | None) -> dict[str, str]:
-        if not isinstance(sp, dict):
-            return {}
-        vals = sp.get("stats") if isinstance(sp.get("stats"), list) else []
-        if not vals:
-            return {}
-
-        def get_col(key: str) -> str:
-            i = idx_map.get(key)
-            if i is None or i >= len(vals):
-                return "-"
-            v = _trunc(vals[i], 10)
-            return v if v else "-"
-
-        return {
-            "label": _trunc(sp.get("displayName") or "Regular Season", 24),
-            "gp": get_col("GP"),
-            "min": get_col("MIN"),
-            "pts": get_col("PTS"),
-            "reb": get_col("REB"),
-            "ast": get_col("AST"),
-            "stl": get_col("STL"),
-            "blk": get_col("BLK"),
-            "to": get_col("TO"),
-            "pf": get_col("PF"),
-            "fgPct": get_col("FG%"),
-            "tpPct": get_col("3P%"),
-            "ftPct": get_col("FT%"),
-        }
-
-    season_stats: dict[str, str] = {}
-    career_stats: dict[str, str] = {}
-    for sp in stats_block.get("splits") or []:
-        if not isinstance(sp, dict):
-            continue
-        sp_name = str(sp.get("displayName") or "").lower()
-        if "career" in sp_name and not career_stats:
-            career_stats = parse_split(sp)
-        elif not season_stats:
-            season_stats = parse_split(sp)
+    season_stats, last_season_stats, career_stats = _parse_stats_seasons(stats_raw)
+    last10_games = parse_player_gamelog(gamelog_raw, limit=10)
 
     return {
         "ok": True,
@@ -1850,7 +2011,9 @@ def parse_player_profile(
         "active": active,
         "brefUrl": resolve_bref_url(name, bref_index),
         "season": season_stats,
+        "lastSeason": last_season_stats,
         "career": career_stats,
+        "last10Games": last10_games,
     }
 
 
@@ -1867,7 +2030,7 @@ def fetch_player_stats(
     if not _ATHLETE_ID_RE.fullmatch(aid):
         raise ValueError("Invalid ESPN athlete ID")
 
-    cache_path = os.path.join(_cache_dir(), f"player_{aid}.json")
+    cache_path = os.path.join(_cache_dir(), f"player_{aid}_v2.json")
     if not force:
         try:
             st = os.lstat(cache_path)
@@ -1901,9 +2064,16 @@ def fetch_player_stats(
         obj = json.loads(raw.decode("utf-8"))
         return obj if isinstance(obj, dict) else {}
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    def _get_json_optional(url: str) -> dict[str, Any]:
+        try:
+            return _get_json(url)
+        except Exception:
+            return {}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         f_bio = pool.submit(_get_json, f"{base}/{aid}")
-        f_ov = pool.submit(_get_json, f"{base}/{aid}/overview")
+        f_stats = pool.submit(_get_json_optional, f"{base}/{aid}/stats")
+        f_gamelog = pool.submit(_get_json_optional, f"{base}/{aid}/gamelog")
         f_bref = pool.submit(
             _load_bref_index,
             force=False,
@@ -1913,10 +2083,17 @@ def fetch_player_stats(
             ssl_ctx=ssl_ctx,
         )
         bio = f_bio.result()
-        ov = f_ov.result()
+        stats_data = f_stats.result()
+        gamelog_data = f_gamelog.result()
         bref_idx = f_bref.result()
 
-    profile = parse_player_profile(aid, bio, ov, bref_idx)
+    # Fallback to /overview if /stats was momentarily unavailable or empty.
+    if not stats_data or not stats_data.get("categories"):
+        ov = _get_json_optional(f"{base}/{aid}/overview")
+        if ov:
+            stats_data = ov
+
+    profile = parse_player_profile(aid, bio, stats_data, bref_idx, gamelog_raw=gamelog_data)
     if not profile["name"]:
         raise ValueError("Could not load player profile right now")
 

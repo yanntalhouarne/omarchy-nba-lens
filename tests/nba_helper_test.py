@@ -607,8 +607,175 @@ class NbaHelperTests(unittest.TestCase):
         )
         self.assertEqual(prof["season"]["min"], "36.4")
         self.assertEqual(prof["season"]["pts"], "36.4")
+        self.assertEqual(prof["lastSeason"], {})
         self.assertEqual(prof["career"]["min"], "35.1")
+        self.assertEqual(prof["last10Games"], [])
         self.assertEqual(prof["brefUrl"], "https://www.basketball-reference.com/players/d/doncilu01.html")
+
+    def test_last_season_traded_totals_rookie_and_last10_gamelog(self) -> None:
+        # 1. Multi-season player with mid-season trade in previous season prefers combined Totals row
+        stats_labels = ["GP", "GS", "MIN", "FG", "FG%", "3PT", "3P%", "FT", "FT%", "OR", "DR", "REB", "AST", "BLK", "STL", "PF", "TO", "PTS"]
+        stats_payload = {
+            "categories": [{
+                "name": "averages",
+                "labels": stats_labels,
+                "statistics": [
+                    {"season": {"year": 2026, "displayName": "2025-26"}, "teamSlug": "miami-heat", "teamId": "14", "stats": ["25", "25", "30.6", "6-12", "50.0", "1-3", "33.3", "5-6", "83.3", "1", "4", "5.0", "4.5", "0.4", "1.2", "1.5", "1.8", "18.0"]},
+                    {"season": {"year": 2026, "displayName": "2025-26"}, "teamSlug": "golden-state-warriors", "teamId": "9", "stats": ["30", "30", "32.7", "7-14", "50.0", "1-3", "33.3", "6-7", "85.7", "1", "5", "6.0", "5.5", "0.5", "1.5", "1.6", "1.9", "21.0"]},
+                    {"season": {"year": 2026, "displayName": "2025-26"}, "teamSlug": "2025-26 Totals", "teamId": None, "stats": ["55", "55", "31.7", "6.5-13", "50.0", "1-3", "33.3", "5.5-6.5", "84.6", "1", "4.5", "5.5", "5.0", "0.5", "1.4", "1.6", "1.9", "19.6"]},
+                    {"season": {"year": 2027, "displayName": "2026-27"}, "teamSlug": "golden-state-warriors", "teamId": "9", "stats": ["23", "23", "36.4", "11.7-25.5", "45.7", "4.8-13.3", "36.1", "8.3-9.7", "85.7", "0.5", "6.2", "6.7", "7.8", "0.5", "1.8", "3.1", "5.0", "36.4"]},
+                ],
+                "totals": ["537", "537", "35.1", "9.9-21.2", "46.8", "3.2-9.2", "35.3", "6.5-8.5", "76.0", "0.9", "7.5", "8.4", "8.2", "0.5", "1.3", "2.3", "4.0", "29.5"],
+            }]
+        }
+        # 12 regular-season games across 2 months + 1 preseason game (must exclude preseason & cap at 10 newest)
+        gl_events = {}
+        dec_list = []
+        nov_list = []
+        opps = ["GS", "NO", "SA", "UTAH", "NY", "WSH", "BOS", "DEN", "OKC", "MIA", "PHX", "CLE"]
+        for i in range(12):
+            eid = f"401910{100 + i}"
+            day = 20 - i
+            month = 12 if i < 5 else 11
+            gl_events[eid] = {
+                "gameDate": f"2026-{month:02d}-{max(1, day):02d}T01:00:00.000+00:00",
+                "atVs": "@" if i % 2 == 0 else "vs",
+                "opponent": {"abbreviation": opps[i]},
+                "gameResult": "W" if i % 3 != 0 else "L",
+                "score": f"{110 + i}-{100 + i}",
+            }
+            entry = {"eventId": eid, "stats": [str(30 + i), "10-20", "50.0", "3-8", "37.5", "5-6", "83.3", "7", "8", "1", "2", "2", "3", str(28 + i)]}
+            if i < 5:
+                dec_list.append(entry)
+            else:
+                nov_list.append(entry)
+        gl_events["401899999"] = {
+            "gameDate": "2026-12-25T01:00:00.000+00:00",
+            "atVs": "vs",
+            "opponent": {"abbreviation": "SAC"},
+            "gameResult": "W",
+            "score": "120-100",
+        }
+        gamelog_payload = {
+            "labels": ["MIN", "FG", "FG%", "3PT", "3P%", "FT", "FT%", "REB", "AST", "BLK", "STL", "PF", "TO", "PTS"],
+            "events": gl_events,
+            "seasonTypes": [
+                {
+                    "displayName": "2026-27 Regular Season",
+                    "categories": [
+                        {"displayName": "november", "events": nov_list},
+                        {"displayName": "december", "events": dec_list},
+                    ],
+                },
+                {
+                    "displayName": "2026-27 Preseason",
+                    "categories": [
+                        {"displayName": "Preseason", "events": [{"eventId": "401899999", "stats": ["20", "5-10", "50.0", "1-3", "33.3", "2-2", "100.0", "4", "4", "0", "1", "1", "1", "13"]}]},
+                    ],
+                },
+            ],
+        }
+
+        prof = nba_helper.parse_player_profile(
+            "3945274",
+            {"athlete": {"displayName": "Luka Doncic", "team": {"abbreviation": "LAL", "shortDisplayName": "Lakers"}}},
+            stats_payload,
+            None,
+            gamelog_raw=gamelog_payload,
+        )
+        self.assertEqual(prof["season"]["season"], "2026-27")
+        self.assertEqual(prof["season"]["pts"], "36.4")
+        self.assertEqual(prof["lastSeason"]["season"], "2025-26")
+        self.assertEqual(prof["lastSeason"]["gp"], "55")
+        self.assertEqual(prof["lastSeason"]["pts"], "19.6")
+        self.assertEqual(prof["career"]["gp"], "537")
+        self.assertEqual(len(prof["last10Games"]), 10)
+        # Sorted newest first (Dec 20 first), preseason excluded, ESPN abbreviations normalized
+        self.assertEqual(prof["last10Games"][0]["eventId"], "401910100")
+        self.assertEqual(prof["last10Games"][0]["opponent"], "GSW")
+        self.assertEqual(prof["last10Games"][1]["opponent"], "NOP")
+        self.assertEqual(prof["last10Games"][2]["opponent"], "SAS")
+        self.assertEqual(prof["last10Games"][3]["opponent"], "UTA")
+        self.assertEqual(prof["last10Games"][4]["opponent"], "NYK")
+        self.assertEqual(prof["last10Games"][5]["opponent"], "WAS")
+        self.assertTrue(all(g["eventId"] != "401899999" for g in prof["last10Games"]))
+
+        # 2. Rookie with only 1 season has empty lastSeason
+        rookie_stats = {
+            "categories": [{
+                "name": "averages",
+                "labels": stats_labels,
+                "statistics": [
+                    {"season": {"year": 2027, "displayName": "2026-27"}, "teamSlug": "washington-wizards", "teamId": "27", "stats": ["25", "25", "34.6", "8-16", "50.0", "2-5", "40.0", "4-5", "80.0", "1", "5", "6.0", "4.0", "0.8", "1.1", "2.0", "2.1", "22.0"]},
+                ],
+                "totals": ["25", "25", "34.6", "8-16", "50.0", "2-5", "40.0", "4-5", "80.0", "1", "5", "6.0", "4.0", "0.8", "1.1", "2.0", "2.1", "22.0"],
+            }]
+        }
+        r_prof = nba_helper.parse_player_profile(
+            "5142718",
+            {"athlete": {"displayName": "AJ Dybantsa", "team": {"abbreviation": "WSH", "shortDisplayName": "Wizards"}}},
+            rookie_stats,
+        )
+        self.assertEqual(r_prof["season"]["season"], "2026-27")
+        self.assertEqual(r_prof["lastSeason"], {})
+        self.assertEqual(r_prof["career"]["gp"], "25")
+
+        # 3. End-to-end fetch_player_stats over TLS populates v2 cache with lastSeason + last10Games
+        cert, key = _make_self_signed_cert(self._tmp.name)
+        bio_body = json.dumps({"athlete": {"displayName": "Luka Doncic", "team": {"abbreviation": "LAL", "shortDisplayName": "Lakers"}}}).encode("utf-8")
+        stats_body = json.dumps(stats_payload).encode("utf-8")
+        gl_body = json.dumps(gamelog_payload).encode("utf-8")
+        bref_body = b"doncilu01,Luka Doncic,2019-2027,1,,,,,12000\n"
+
+        class PlayerHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path.endswith("/athletes/3945274"):
+                    body, ct = bio_body, "application/json"
+                elif self.path.endswith("/athletes/3945274/stats"):
+                    body, ct = stats_body, "application/json"
+                elif self.path.endswith("/athletes/3945274/gamelog"):
+                    body, ct = gl_body, "application/json"
+                elif self.path.endswith("/bref.csv"):
+                    body, ct = bref_body, "text/csv"
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, fmt: str, *args) -> None:
+                pass
+
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(cert, key)
+        client_ctx = ssl.create_default_context(cafile=cert)
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), PlayerHandler)
+        httpd.socket = server_ctx.wrap_socket(httpd.socket, server_side=True)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            fetched = nba_helper.fetch_player_stats(
+                "3945274",
+                force=True,
+                athlete_base=f"https://127.0.0.1:{port}/athletes",
+                bref_url=f"https://127.0.0.1:{port}/bref.csv",
+                allow_test_host="127.0.0.1",
+                ssl_ctx=client_ctx,
+            )
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        self.assertTrue(fetched["ok"])
+        self.assertEqual(fetched["lastSeason"]["gp"], "55")
+        self.assertEqual(len(fetched["last10Games"]), 10)
+        self.assertEqual(fetched["brefUrl"], "https://www.basketball-reference.com/players/d/doncilu01.html")
+        self.assertTrue(os.path.isfile(os.path.join(nba_helper._cache_dir(), "player_3945274_v2.json")))
 
 
 if __name__ == "__main__":

@@ -54,6 +54,7 @@ BarWidget {
   property bool searchingPlayers: false
   property bool playerDropdownOpen: false
   property var selectedPlayer: null
+  property bool playerDetailOpen: false
   property bool loadingPlayer: false
   property string playerError: ""
   property var recentPlayers: []
@@ -168,6 +169,7 @@ BarWidget {
 
   function close() {
     popupOpen = false
+    playerDetailOpen = false
   }
 
   function checkStatus() {
@@ -345,6 +347,7 @@ BarWidget {
     var pname = String(playerName || "").trim()
     root.activeTab = "players"
     root.setupOpen = false
+    root.playerDetailOpen = false
     root.playerDropdownOpen = false
     root.playerError = ""
     if (pname) root.playerSearchQuery = pname
@@ -920,6 +923,7 @@ BarWidget {
       searchingPlayers: root.searchingPlayers
       playerDropdownOpen: root.playerDropdownOpen
       selectedPlayer: root.effectiveSelectedPlayer
+      playerDetailOpen: root.playerDetailOpen
       loadingPlayer: root.loadingPlayer
       playerError: root.playerError
       recentPlayers: root.effectiveRecentPlayers
@@ -927,6 +931,7 @@ BarWidget {
       onTabSelected: function(tab) {
         root.activeTab = tab
         root.setupOpen = false
+        root.playerDetailOpen = false
         if (tab === "standings") root.requestStandings(false)
       }
       onSetupToggled: function() { root.setupOpen = !root.setupOpen }
@@ -942,6 +947,10 @@ BarWidget {
       onPlayerSearchCleared: root.clearPlayerSearch()
       onPlayerDropdownClosed: root.playerDropdownOpen = false
       onPlayerStatsRequested: function(aid, force) { root.requestPlayerStats(aid, force) }
+      onPlayerDetailOpened: {
+        if (root.effectiveSelectedPlayer) root.playerDetailOpen = true
+      }
+      onPlayerDetailClosed: root.playerDetailOpen = false
       onOpenPlayerRequested: function(aid, pname) { root.openPlayerProfile(aid, pname) }
       onClearRecentPlayersRequested: root.clearRecentPlayers()
     }

@@ -1,10 +1,12 @@
 import QtQuick
 import QtQuick.Layouts
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "NbaModel.js" as Model
 
-// In-panel NBA Player Search & Season Averages lookup view (with MPG & Basketball-Reference links).
+// In-panel NBA Player Search & Season Averages lookup view (Season, Last Season, Career).
+// Clicking the selected player card opens the full Player Detail page (with Last 10 Games & Basketball-Reference).
 Item {
   id: root
 
@@ -35,8 +37,8 @@ Item {
   signal searchCleared()
   signal dropdownClosed()
   signal playerRequested(string athleteId, bool force)
+  signal playerDetailRequested()
   signal clearRecentRequested()
-  signal openWebRequested(string url, string label)
 
   readonly property bool searchFocused: searchInput.activeFocus
   readonly property var resArr: Model.toArray(searchResults)
@@ -383,17 +385,6 @@ Item {
                 font.family: Style.font.family
                 font.pixelSize: Math.max(9, Style.font.caption - 1)
               }
-
-              BRefBadge {
-                visible: Boolean(pRow.modelData.brefUrl)
-                z: 6
-                compact: true
-                themeAccent: root.accent
-                themeFg: root.fg
-                themeMuted: root.muted
-                Layout.alignment: Qt.AlignVCenter
-                onClicked: root.openWebRequested(String(pRow.modelData.brefUrl || ""), String(pRow.modelData.name || "Basketball-Reference"))
-              }
             }
           }
         }
@@ -426,15 +417,28 @@ Item {
       visible: Boolean(root.selectedPlayer) && !root.dropdownOpen
       width: parent.width
       radius: root._radius()
-      color: root.cardBg
+      color: pCardMouse.containsMouse
+        ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.08)
+        : root.cardBg
       border.width: Style.spacing.hairline
-      border.color: root.cardBorder
+      border.color: pCardMouse.containsMouse
+        ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.55)
+        : root.cardBorder
       implicitHeight: pCardCol.implicitHeight + Style.space(20)
 
       readonly property var pl: root.selectedPlayer || ({})
       readonly property var seas: (pl && pl.season && pl.season.gp) ? pl.season : null
+      readonly property var lastSeas: (pl && pl.lastSeason && pl.lastSeason.gp) ? pl.lastSeason : null
       readonly property var car: (pl && pl.career && pl.career.gp) ? pl.career : null
-      readonly property var primaryStats: seas || car || ({})
+      readonly property var primaryStats: seas || lastSeas || car || ({})
+
+      MouseArea {
+        id: pCardMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.playerDetailRequested()
+      }
 
       Column {
         id: pCardCol
@@ -444,7 +448,7 @@ Item {
         anchors.margins: Style.space(10)
         spacing: Style.space(10)
 
-        // Player Identity Header + Basketball-Reference Button
+        // Player Identity Header + "Last 10 Games ›" detail affordance + Refresh
         RowLayout {
           width: parent.width
           spacing: Style.space(9)
@@ -465,7 +469,7 @@ Item {
               width: parent.width
               elide: Text.ElideRight
               text: String(pCard.pl.name || "")
-              color: root.fg
+              color: pCardMouse.containsMouse ? root.accent : root.fg
               font.family: Style.font.family
               font.pixelSize: Style.font.body + 3
               font.bold: true
@@ -491,24 +495,52 @@ Item {
             }
           }
 
-          BRefBadge {
-            visible: Boolean(pCard.pl.brefUrl)
-            compact: false
-            label: root._t("players.bref")
-            themeAccent: root.accent
-            themeFg: root.fg
-            themeMuted: root.muted
+          Rectangle {
+            radius: Math.max(2, root._radius() - 2)
+            color: pCardMouse.containsMouse
+              ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.22)
+              : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.11)
+            border.width: Style.spacing.hairline
+            border.color: pCardMouse.containsMouse
+              ? root.accent
+              : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.42)
+            implicitWidth: detailPillRow.implicitWidth + Style.space(12)
+            implicitHeight: Style.space(24)
             Layout.alignment: Qt.AlignVCenter
-            onClicked: root.openWebRequested(String(pCard.pl.brefUrl || ""), String(pCard.pl.name || "Basketball-Reference"))
+
+            Row {
+              id: detailPillRow
+              anchors.centerIn: parent
+              spacing: Style.space(4)
+
+              PlainText {
+                text: root._t("players.viewDetails")
+                color: pCardMouse.containsMouse ? root.fg : root.accent
+                font.family: Style.font.family
+                font.pixelSize: Math.max(9, Style.font.caption - 1)
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              PlainText {
+                text: Commons.I18n.rightToLeft ? "󰅁" : "󰅂"
+                color: root.accent
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                anchors.verticalCenter: parent.verticalCenter
+              }
+            }
           }
 
           Button {
+            z: 6
             text: ""
             iconText: "󰑐"
             iconSize: Style.font.caption
             bordered: true
             horizontalPadding: Style.space(5)
             verticalPadding: Style.space(3)
+            tooltipText: Model.neutralizeMarkup(root._t("action.refresh"))
             foreground: root.loadingPlayer ? root.accent : root.muted
             accent: root.accent
             onClicked: if (pCard.pl.id) root.playerRequested(String(pCard.pl.id), true)
@@ -570,9 +602,9 @@ Item {
           }
         }
 
-        // Full Season vs Career Per-Game Averages Table
+        // Full Season, Last Season & Career Per-Game Averages Table
         Rectangle {
-          visible: Boolean(pCard.seas || pCard.car)
+          visible: Boolean(pCard.seas || pCard.lastSeas || pCard.car)
           width: parent.width
           radius: Style.space(5)
           color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.03)
@@ -593,7 +625,7 @@ Item {
               width: parent.width
               spacing: Style.space(2)
 
-              PlainText { Layout.preferredWidth: Style.space(62); text: root._t("players.colSplit"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(114); text: root._t("players.colSplit"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
               PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: "GP"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
               PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: "MIN"; color: root.accent; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
               PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: "PTS"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
@@ -612,22 +644,46 @@ Item {
             Repeater {
               model: {
                 var rows = []
-                if (pCard.seas) rows.push({ name: root._t("players.seasonSplit"), data: pCard.seas, primary: true })
-                if (pCard.car) rows.push({ name: root._t("players.careerSplit"), data: pCard.car, primary: !pCard.seas })
+                if (pCard.seas) rows.push({ name: root._t("players.seasonSplit"), yearTag: Model.shortSeasonTag(pCard.seas.season), data: pCard.seas, tier: "primary" })
+                if (pCard.lastSeas) rows.push({ name: root._t("players.lastSeasonSplit"), yearTag: Model.shortSeasonTag(pCard.lastSeas.season), data: pCard.lastSeas, tier: pCard.seas ? "secondary" : "primary" })
+                if (pCard.car) rows.push({ name: root._t("players.careerSplit"), yearTag: "", data: pCard.car, tier: (!pCard.seas && !pCard.lastSeas) ? "primary" : "muted" })
                 return rows
               }
 
               delegate: RowLayout {
                 required property var modelData
                 readonly property var d: modelData.data
-                readonly property color rowCol: modelData.primary ? root.fg : root.muted
+                readonly property bool isPrimary: modelData.tier === "primary"
+                readonly property bool isSecondary: modelData.tier === "secondary"
+                readonly property color rowCol: isPrimary ? root.fg : (isSecondary ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.86) : root.muted)
                 width: splitTbl.width
                 spacing: Style.space(2)
 
-                PlainText { Layout.preferredWidth: Style.space(62); elide: Text.ElideRight; text: modelData.name; color: modelData.primary ? root.accent : root.muted; font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: modelData.primary }
+                Row {
+                  Layout.preferredWidth: Style.space(114)
+                  spacing: Style.space(4)
+                  clip: true
+
+                  PlainText {
+                    text: modelData.name
+                    color: isPrimary ? root.accent : (isSecondary ? root.fg : root.muted)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                    font.bold: isPrimary
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                  PlainText {
+                    visible: Boolean(modelData.yearTag)
+                    text: modelData.yearTag
+                    color: Qt.rgba(root.muted.r, root.muted.g, root.muted.b, 0.85)
+                    font.family: Style.font.family
+                    font.pixelSize: Math.max(8, Style.font.caption - 2)
+                    anchors.verticalCenter: parent.verticalCenter
+                  }
+                }
                 PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: String(d.gp || "-"); color: rowCol; font.family: Style.font.family; font.pixelSize: Style.font.caption }
-                PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: String(d.min || "-"); color: modelData.primary ? root.accent : rowCol; font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: modelData.primary }
-                PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: String(d.pts || "-"); color: rowCol; font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: modelData.primary }
+                PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: String(d.min || "-"); color: isPrimary ? root.accent : rowCol; font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: isPrimary }
+                PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: String(d.pts || "-"); color: rowCol; font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: isPrimary }
                 PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: String(d.reb || "-"); color: rowCol; font.family: Style.font.family; font.pixelSize: Style.font.caption }
                 PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: String(d.ast || "-"); color: rowCol; font.family: Style.font.family; font.pixelSize: Style.font.caption }
                 PlainText { Layout.fillWidth: true; Layout.preferredWidth: 1; horizontalAlignment: Text.AlignRight; text: String(d.stl || "-"); color: rowCol; font.family: Style.font.family; font.pixelSize: Style.font.caption }
@@ -801,17 +857,6 @@ Item {
                 color: root.muted
                 font.family: Style.font.family
                 font.pixelSize: Math.max(9, Style.font.caption - 1)
-              }
-
-              BRefBadge {
-                visible: Boolean(recRow.modelData.brefUrl)
-                z: 6
-                compact: true
-                themeAccent: root.accent
-                themeFg: root.fg
-                themeMuted: root.muted
-                Layout.alignment: Qt.AlignVCenter
-                onClicked: root.openWebRequested(String(recRow.modelData.brefUrl || ""), String(recRow.modelData.name || "Basketball-Reference"))
               }
             }
           }

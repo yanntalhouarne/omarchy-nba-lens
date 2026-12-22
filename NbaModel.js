@@ -879,6 +879,72 @@ function buildDemoStandings() {
   }
 }
 
+function shortSeasonTag(seasonStr) {
+  var s = String(seasonStr || "").trim()
+  var m = /^20([0-9]{2}-[0-9]{2})$/.exec(s)
+  if (m) return m[1]
+  var m2 = /^19([0-9]{2}-[0-9]{2})$/.exec(s)
+  if (m2) return m2[1]
+  return ""
+}
+
+function computeLast10Averages(games) {
+  var arr = toArray(games)
+  if (arr.length === 0) return null
+  var n = arr.length
+  var sums = { min: 0, pts: 0, reb: 0, ast: 0, stl: 0, blk: 0, to: 0 }
+  var fgm = 0, fga = 0, tpm = 0, tpa = 0, ftm = 0, fta = 0
+  var wins = 0, losses = 0
+
+  function addNum(key, raw) {
+    var v = Number(String(raw || "0").trim())
+    if (!isNaN(v)) sums[key] += v
+  }
+  function parseMadeAtt(raw) {
+    var m = /^([0-9]+)-([0-9]+)$/.exec(String(raw || "").trim())
+    if (!m) return [0, 0]
+    return [Number(m[1]) || 0, Number(m[2]) || 0]
+  }
+
+  for (var i = 0; i < n; i++) {
+    var g = arr[i] || {}
+    addNum("min", g.min)
+    addNum("pts", g.pts)
+    addNum("reb", g.reb)
+    addNum("ast", g.ast)
+    addNum("stl", g.stl)
+    addNum("blk", g.blk)
+    addNum("to", g.to)
+    var fg = parseMadeAtt(g.fg); fgm += fg[0]; fga += fg[1]
+    var tp = parseMadeAtt(g.tp); tpm += tp[0]; tpa += tp[1]
+    var ft = parseMadeAtt(g.ft); ftm += ft[0]; fta += ft[1]
+    if (g.result === "W") wins++
+    else if (g.result === "L") losses++
+  }
+
+  function avg1(v) { return (v / n).toFixed(1) }
+  function pctStr(made, att) {
+    if (att <= 0) return "-"
+    return ((made / att) * 100).toFixed(1) + "%"
+  }
+
+  return {
+    count: n,
+    wins: wins,
+    losses: losses,
+    min: avg1(sums.min),
+    pts: avg1(sums.pts),
+    reb: avg1(sums.reb),
+    ast: avg1(sums.ast),
+    stl: avg1(sums.stl),
+    blk: avg1(sums.blk),
+    to: avg1(sums.to),
+    fgPct: pctStr(fgm, fga),
+    tpPct: pctStr(tpm, tpa),
+    ftPct: pctStr(ftm, fta)
+  }
+}
+
 function buildDemoPlayerState() {
   return {
     query: "Luka Doncic",
@@ -901,6 +967,7 @@ function buildDemoPlayerState() {
       brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html",
       season: {
         label: "Regular Season",
+        season: "2026-27",
         gp: "23",
         min: "36.4",
         pts: "36.4",
@@ -914,8 +981,25 @@ function buildDemoPlayerState() {
         tpPct: "36.1",
         ftPct: "85.7"
       },
+      lastSeason: {
+        label: "Last Season",
+        season: "2025-26",
+        gp: "64",
+        min: "35.8",
+        pts: "33.5",
+        reb: "7.7",
+        ast: "8.3",
+        stl: "1.6",
+        blk: "0.5",
+        to: "4.0",
+        pf: "2.4",
+        fgPct: "47.6",
+        tpPct: "36.6",
+        ftPct: "78.0"
+      },
       career: {
         label: "Career",
+        season: "Career",
         gp: "537",
         min: "35.1",
         pts: "29.5",
@@ -928,7 +1012,19 @@ function buildDemoPlayerState() {
         fgPct: "46.8",
         tpPct: "35.3",
         ftPct: "76.0"
-      }
+      },
+      last10Games: [
+        { eventId: "401910142", epochSec: 1797642000, atVs: "@",  opponent: "MIN", result: "W", score: "131-116", min: "37", pts: "42", reb: "8",  ast: "11", stl: "1", blk: "0", to: "6", fg: "14-27", fgPct: "51.9", tp: "6-16", tpPct: "37.5", ft: "8-10", ftPct: "80.0" },
+        { eventId: "401910129", epochSec: 1797475620, atVs: "@",  opponent: "MIN", result: "W", score: "121-118", min: "35", pts: "42", reb: "4",  ast: "4",  stl: "0", blk: "0", to: "5", fg: "13-28", fgPct: "46.4", tp: "8-16", tpPct: "50.0", ft: "8-10", ftPct: "80.0" },
+        { eventId: "401937101", epochSec: 1796601600, atVs: "@",  opponent: "OKC", result: "W", score: "117-113", min: "38", pts: "27", reb: "9",  ast: "8",  stl: "2", blk: "1", to: "4", fg: "9-21",  fgPct: "42.9", tp: "4-11", tpPct: "36.4", ft: "5-6",  ftPct: "83.3" },
+        { eventId: "401910081", epochSec: 1796259600, atVs: "@",  opponent: "NOP", result: "W", score: "129-123", min: "36", pts: "45", reb: "7",  ast: "10", stl: "3", blk: "0", to: "4", fg: "15-26", fgPct: "57.7", tp: "6-13", tpPct: "46.2", ft: "9-10", ftPct: "90.0" },
+        { eventId: "401910064", epochSec: 1796085000, atVs: "@",  opponent: "HOU", result: "L", score: "110-105", min: "37", pts: "26", reb: "1",  ast: "9",  stl: "1", blk: "0", to: "5", fg: "9-26",  fgPct: "34.6", tp: "2-11", tpPct: "18.2", ft: "6-6",  ftPct: "100.0" },
+        { eventId: "401910051", epochSec: 1795986000, atVs: "@",  opponent: "MEM", result: "W", score: "103-95",  min: "36", pts: "38", reb: "7",  ast: "6",  stl: "1", blk: "2", to: "4", fg: "13-27", fgPct: "48.1", tp: "6-12", tpPct: "50.0", ft: "6-6",  ftPct: "100.0" },
+        { eventId: "401909333", epochSec: 1795833000, atVs: "@",  opponent: "SAS", result: "L", score: "99-96",   min: "37", pts: "31", reb: "8",  ast: "7",  stl: "2", blk: "1", to: "5", fg: "10-24", fgPct: "41.7", tp: "3-10", tpPct: "30.0", ft: "8-9",  ftPct: "88.9" },
+        { eventId: "401910044", epochSec: 1795489200, atVs: "vs", opponent: "UTA", result: "W", score: "109-94",  min: "34", pts: "28", reb: "6",  ast: "9",  stl: "2", blk: "0", to: "3", fg: "10-20", fgPct: "50.0", tp: "4-11", tpPct: "36.4", ft: "4-5",  ftPct: "80.0" },
+        { eventId: "401910022", epochSec: 1795316400, atVs: "vs", opponent: "PHX", result: "W", score: "118-111", min: "36", pts: "34", reb: "9",  ast: "11", stl: "2", blk: "0", to: "3", fg: "12-23", fgPct: "52.2", tp: "5-11", tpPct: "45.5", ft: "5-6",  ftPct: "83.3" },
+        { eventId: "401910008", epochSec: 1795143600, atVs: "vs", opponent: "DEN", result: "W", score: "122-115", min: "38", pts: "39", reb: "10", ast: "8",  stl: "1", blk: "1", to: "4", fg: "13-25", fgPct: "52.0", tp: "5-12", tpPct: "41.7", ft: "8-9",  ftPct: "88.9" }
+      ]
     },
     recent: [
       { id: "3945274", name: "Luka Doncic", team: "LAL", pos: "G", jersey: "77", min: "36.4", pts: "36.4", reb: "6.7", ast: "7.8", brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html" },
