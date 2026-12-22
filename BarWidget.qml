@@ -340,6 +340,24 @@ BarWidget {
     clearRecentPlayersProc.running = true
   }
 
+  function openPlayerProfile(athleteId, playerName) {
+    var aid = String(athleteId || "").trim()
+    var pname = String(playerName || "").trim()
+    root.activeTab = "players"
+    root.setupOpen = false
+    root.playerDropdownOpen = false
+    root.playerError = ""
+    if (pname) root.playerSearchQuery = pname
+    if (/^[0-9]{1,10}$/.test(aid)) {
+      if (!root.selectedPlayer || String(root.selectedPlayer.id || "") !== aid) {
+        root.selectedPlayer = null
+      }
+      root.requestPlayerStats(aid, false)
+    } else if (pname.length >= 2) {
+      root.runPlayerSearch(pname)
+    }
+  }
+
   Component.onCompleted: {
     if (!demoMode) checkStatus()
   }
@@ -924,6 +942,7 @@ BarWidget {
       onPlayerSearchCleared: root.clearPlayerSearch()
       onPlayerDropdownClosed: root.playerDropdownOpen = false
       onPlayerStatsRequested: function(aid, force) { root.requestPlayerStats(aid, force) }
+      onOpenPlayerRequested: function(aid, pname) { root.openPlayerProfile(aid, pname) }
       onClearRecentPlayersRequested: root.clearRecentPlayers()
     }
   }

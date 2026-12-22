@@ -1377,7 +1377,7 @@ def fetch_game_stats(
     if not _ESPN_EVENT_ID_RE.match(eid):
         raise ValueError("Invalid ESPN event ID")
 
-    cache_path = os.path.join(_cache_dir(), f"stats_{eid}.json")
+    cache_path = os.path.join(_cache_dir(), f"stats_{eid}_v2.json")
     if not force:
         try:
             st = os.lstat(cache_path)
@@ -1395,7 +1395,7 @@ def fetch_game_stats(
             pass
 
     data = fetch_espn_json(f"{base_url}/summary?event={eid}", allow_test_host=allow_test_host, ssl_ctx=ssl_ctx)
-    bref_idx = _load_bref_index(force=False, allow_network=False)
+    bref_idx = _load_bref_index(force=False, allow_network=(allow_test_host is None))
     parsed = parse_game_summary(eid, data, bref_index=bref_idx)
     try:
         _write_private_atomic(cache_path, json.dumps(parsed).encode("utf-8"))

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.yanntalhouarne.nba-lens",
   "name": "NBALens",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "author": "Yann Talhouarne",
   "license": "MIT",
   "description": "Follow your favorite NBA teams from the Omarchy bar: official team logos, live scores with 1-click Hide Scores spoiler mode, player season averages lookup with Basketball-Reference links, in-panel box scores, team stats & conference standings, upcoming & past games with YouTube highlights, and direct-to-game streaming links",

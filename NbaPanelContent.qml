@@ -79,6 +79,7 @@ Item {
   signal playerSearchCleared()
   signal playerDropdownClosed()
   signal playerStatsRequested(string athleteId, bool force)
+  signal openPlayerRequested(string athleteId, string playerName)
   signal clearRecentPlayersRequested()
 
   implicitWidth: Style.space(648)
@@ -844,6 +845,7 @@ Item {
             cardBorder: popup.cardBorder
             onRetryRequested: popup.gameStatsRequested(gCard.espnEventId, true)
             onOpenWebRequested: function(u, lbl) { popup.openWatchRequested(u, lbl) }
+            onPlayerClicked: function(aid, pname) { popup.openPlayerRequested(aid, pname) }
           }
         }
       }

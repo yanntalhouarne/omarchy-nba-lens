@@ -27,6 +27,7 @@ Item {
 
   signal retryRequested()
   signal openWebRequested(string url, string label)
+  signal playerClicked(string athleteId, string playerName)
 
   property string selectedSide: defaultSide
   onDefaultSideChanged: selectedSide = defaultSide
@@ -257,10 +258,21 @@ Item {
                 }
 
                 Rectangle {
+                  id: pLine
                   width: parent.width
-                  implicitHeight: Style.space(21)
-                  radius: Style.space(2)
-                  color: index % 2 === 1 ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.03) : "transparent"
+                  implicitHeight: Style.space(22)
+                  radius: Style.space(3)
+                  color: boxRowMouse.containsMouse
+                    ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.12)
+                    : (index % 2 === 1 ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.03) : "transparent")
+
+                  MouseArea {
+                    id: boxRowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.playerClicked(String(modelData.id || ""), String(modelData.fullName || modelData.name || ""))
+                  }
 
                   RowLayout {
                     anchors.fill: parent
@@ -268,7 +280,7 @@ Item {
                     anchors.rightMargin: Style.space(6)
                     spacing: Style.space(4)
 
-                    // Starter dot + Player Name + Position
+                    // Starter dot + Player Name + Position + BR badge
                     RowLayout {
                       Layout.fillWidth: true
                       spacing: Style.space(4)
@@ -284,7 +296,9 @@ Item {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         text: String(modelData.name || "")
-                        color: modelData.starter ? root.fg : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.84)
+                        color: boxRowMouse.containsMouse
+                          ? root.accent
+                          : (modelData.starter ? root.fg : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.84))
                         font.family: Style.font.family
                         font.pixelSize: Math.max(9, Style.font.caption - 1)
                         font.bold: Boolean(modelData.starter)
@@ -300,6 +314,7 @@ Item {
                       }
                       BRefBadge {
                         visible: Boolean(modelData.brefUrl)
+                        z: 6
                         compact: true
                         themeAccent: root.accent
                         themeFg: root.fg
@@ -397,48 +412,66 @@ Item {
 
                 Repeater {
                   model: leaders
-                  delegate: RowLayout {
+                  delegate: Rectangle {
                     required property var modelData
                     width: ldrCol.width
-                    spacing: Style.space(5)
+                    implicitHeight: Style.space(20)
+                    radius: Style.space(3)
+                    color: ldrMouse.containsMouse ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.12) : "transparent"
 
-                    Rectangle {
-                      radius: Style.space(2)
-                      color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.14)
-                      implicitWidth: Style.space(30)
-                      implicitHeight: Style.space(16)
+                    MouseArea {
+                      id: ldrMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.playerClicked(String(modelData.id || ""), String(modelData.fullName || modelData.name || ""))
+                    }
+
+                    RowLayout {
+                      anchors.fill: parent
+                      anchors.leftMargin: Style.space(2)
+                      anchors.rightMargin: Style.space(2)
+                      spacing: Style.space(5)
+
+                      Rectangle {
+                        radius: Style.space(2)
+                        color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.14)
+                        implicitWidth: Style.space(30)
+                        implicitHeight: Style.space(16)
+                        PlainText {
+                          anchors.centerIn: parent
+                          text: String(modelData.category || "")
+                          color: root.accent
+                          font.family: Style.font.family
+                          font.pixelSize: Math.max(7, Style.font.caption - 3)
+                          font.bold: true
+                        }
+                      }
                       PlainText {
-                        anchors.centerIn: parent
-                        text: String(modelData.category || "")
-                        color: root.accent
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: String(modelData.name || "")
+                        color: ldrMouse.containsMouse ? root.accent : root.fg
                         font.family: Style.font.family
-                        font.pixelSize: Math.max(7, Style.font.caption - 3)
+                        font.pixelSize: Math.max(9, Style.font.caption - 1)
+                      }
+                      PlainText {
+                        text: String(modelData.value || "")
+                        color: root.fg
+                        font.family: Style.font.family
+                        font.pixelSize: Math.max(9, Style.font.caption - 1)
                         font.bold: true
                       }
-                    }
-                    PlainText {
-                      Layout.fillWidth: true
-                      elide: Text.ElideRight
-                      text: String(modelData.name || "")
-                      color: root.fg
-                      font.family: Style.font.family
-                      font.pixelSize: Math.max(9, Style.font.caption - 1)
-                    }
-                    PlainText {
-                      text: String(modelData.value || "")
-                      color: root.fg
-                      font.family: Style.font.family
-                      font.pixelSize: Math.max(9, Style.font.caption - 1)
-                      font.bold: true
-                    }
-                    BRefBadge {
-                      visible: Boolean(modelData.brefUrl)
-                      compact: true
-                      themeAccent: root.accent
-                      themeFg: root.fg
-                      themeMuted: root.muted
-                      Layout.alignment: Qt.AlignVCenter
-                      onClicked: root.openWebRequested(String(modelData.brefUrl || ""), String(modelData.fullName || modelData.name || "Basketball-Reference"))
+                      BRefBadge {
+                        visible: Boolean(modelData.brefUrl)
+                        z: 6
+                        compact: true
+                        themeAccent: root.accent
+                        themeFg: root.fg
+                        themeMuted: root.muted
+                        Layout.alignment: Qt.AlignVCenter
+                        onClicked: root.openWebRequested(String(modelData.brefUrl || ""), String(modelData.fullName || modelData.name || "Basketball-Reference"))
+                      }
                     }
                   }
                 }

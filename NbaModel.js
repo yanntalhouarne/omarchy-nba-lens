@@ -802,12 +802,12 @@ function buildDemoGameStats(eventId) {
       record: "18-9",
       linescores: ["31", "29", "28", "30"],
       players: [
-        { name: "L. Doncic", pos: "G", starter: true, min: "36", pts: "34", reb: "9", ast: "11", stl: "2", blk: "0", to: "3", fg: "12-23", tp: "5-11", ft: "5-6", pm: "+12", brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html" },
-        { name: "L. James", pos: "F", starter: true, min: "35", pts: "26", reb: "8", ast: "9", stl: "1", blk: "1", to: "2", fg: "10-17", tp: "2-5", ft: "4-5", pm: "+9", brefUrl: "https://www.basketball-reference.com/players/j/jamesle01.html" },
-        { name: "A. Reaves", pos: "G", starter: true, min: "33", pts: "21", reb: "5", ast: "6", stl: "1", blk: "0", to: "1", fg: "7-13", tp: "3-7", ft: "4-4", pm: "+11", brefUrl: "https://www.basketball-reference.com/players/r/reaveau01.html" },
-        { name: "R. Hachimura", pos: "F", starter: true, min: "30", pts: "15", reb: "6", ast: "1", stl: "0", blk: "1", to: "1", fg: "6-11", tp: "2-4", ft: "1-2", pm: "+6", brefUrl: "https://www.basketball-reference.com/players/h/hachiru01.html" },
-        { name: "J. Hayes", pos: "C", starter: true, min: "24", pts: "10", reb: "9", ast: "2", stl: "1", blk: "2", to: "1", fg: "5-6", tp: "0-0", ft: "0-0", pm: "+8", brefUrl: "https://www.basketball-reference.com/players/h/hayesja02.html" },
-        { name: "D. Finney-Smith", pos: "F", starter: false, min: "25", pts: "9", reb: "5", ast: "2", stl: "2", blk: "1", to: "0", fg: "3-7", tp: "3-6", ft: "0-0", pm: "+4", brefUrl: "https://www.basketball-reference.com/players/f/finnedo01.html" }
+        { id: "3945274", name: "L. Doncic", fullName: "Luka Doncic", pos: "G", starter: true, min: "36", pts: "34", reb: "9", ast: "11", stl: "2", blk: "0", to: "3", fg: "12-23", tp: "5-11", ft: "5-6", pm: "+12", brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html" },
+        { id: "1966", name: "L. James", fullName: "LeBron James", pos: "F", starter: true, min: "35", pts: "26", reb: "8", ast: "9", stl: "1", blk: "1", to: "2", fg: "10-17", tp: "2-5", ft: "4-5", pm: "+9", brefUrl: "https://www.basketball-reference.com/players/j/jamesle01.html" },
+        { id: "4066457", name: "A. Reaves", fullName: "Austin Reaves", pos: "G", starter: true, min: "33", pts: "21", reb: "5", ast: "6", stl: "1", blk: "0", to: "1", fg: "7-13", tp: "3-7", ft: "4-4", pm: "+11", brefUrl: "https://www.basketball-reference.com/players/r/reaveau01.html" },
+        { id: "4066648", name: "R. Hachimura", fullName: "Rui Hachimura", pos: "F", starter: true, min: "30", pts: "15", reb: "6", ast: "1", stl: "0", blk: "1", to: "1", fg: "6-11", tp: "2-4", ft: "1-2", pm: "+6", brefUrl: "https://www.basketball-reference.com/players/h/hachiru01.html" },
+        { id: "4397077", name: "J. Hayes", fullName: "Jaxson Hayes", pos: "C", starter: true, min: "24", pts: "10", reb: "9", ast: "2", stl: "1", blk: "2", to: "1", fg: "5-6", tp: "0-0", ft: "0-0", pm: "+8", brefUrl: "https://www.basketball-reference.com/players/h/hayesja02.html" },
+        { id: "2578185", name: "D. Finney-Smith", fullName: "Dorian Finney-Smith", pos: "F", starter: false, min: "25", pts: "9", reb: "5", ast: "2", stl: "2", blk: "1", to: "0", fg: "3-7", tp: "3-6", ft: "0-0", pm: "+4", brefUrl: "https://www.basketball-reference.com/players/f/finnedo01.html" }
       ],
       dnpNames: ["J. Vanderbilt"],
       leaders: []
