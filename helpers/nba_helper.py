@@ -42,6 +42,15 @@ ESPN_BASE = f"https://{ESPN_HOST}/apis/site/v2/sports/basketball/nba"
 ESPN_STANDINGS_URL = f"https://{ESPN_HOST}/apis/v2/sports/basketball/nba/standings"
 ESPN_PLAYER_SEARCH_URL = f"https://{ESPN_WEB_HOST}/apis/common/v3/search"
 ESPN_ATHLETE_BASE = f"https://{ESPN_WEB_HOST}/apis/common/v3/sports/basketball/nba/athletes"
+ESPN_TOP_SCORERS_URL = (
+    f"https://{ESPN_WEB_HOST}/apis/common/v3/sports/basketball/nba/statistics/byathlete"
+    "?region=us&lang=en&contentorigin=espn&isqualified=true&page=1&limit=20&sort=offensive.avgPoints:desc"
+)
+YAHOO_FANTASY_HOST = "pub-api-ro.fantasysports.yahoo.com"
+YAHOO_TOP_PLAYERS_URL = (
+    f"https://{YAHOO_FANTASY_HOST}/fantasy/v2/game/nba/"
+    "players;sort=AR;sort_type=average_season;count=20/stats;type=average_season?format=json"
+)
 NBA_CDN_HOST = "cdn.nba.com"
 NBA_SCHEDULE_URL = f"https://{NBA_CDN_HOST}/static/json/staticData/scheduleLeagueV2_1.json"
 LOGO_CDN_HOST = "a.espncdn.com"
@@ -62,6 +71,7 @@ STATS_POST_CACHE_TTL_SEC = 3600
 STANDINGS_CACHE_TTL_SEC = 300
 BREF_CACHE_TTL_SEC = 7 * 86400
 PLAYER_STATS_CACHE_TTL_SEC = 1800
+TOP_PLAYERS_CACHE_TTL_SEC = 1800
 REQUEST_TIMEOUT_SEC = 8.0
 WALL_DEADLINE_SEC = 12.0
 LOGO_BATCH_DEADLINE_SEC = 18.0
@@ -90,10 +100,16 @@ TEAM_LOGO_SLUGS: dict[str, str] = {
 ESPN_ABBR_TO_CODE: dict[str, str] = {
     "GS": "GSW",
     "NO": "NOP",
+    "NOR": "NOP",
+    "NOH": "NOP",
+    "NOK": "NOP",
     "NY": "NYK",
     "SA": "SAS",
     "UTAH": "UTA",
+    "UTH": "UTA",
     "WSH": "WAS",
+    "PHO": "PHX",
+    "NJN": "BKN",
 }
 
 ALLOWED_SERVICES: set[str] = {
@@ -2105,6 +2121,335 @@ def fetch_player_stats(
     return profile
 
 
+def _top_players_cache_path() -> str:
+    return os.path.join(_cache_dir(), "top_players_v3.json")
+
+
+def _fmt_avg1(val: Any) -> str:
+    s = str(val if val is not None else "").strip()
+    if not s or s == "-":
+        return "-"
+    try:
+        return f"{float(s):.1f}"
+    except ValueError:
+        return _trunc(s, 8)
+
+
+def _fmt_yahoo_pct1(val: Any) -> str:
+    s = str(val if val is not None else "").strip().replace("%", "")
+    if not s or s == "-":
+        return "-"
+    try:
+        v = float(s)
+        if 0.0 <= v <= 1.0 and (s.startswith(".") or s.startswith("0.") or s == "1.000" or s == "1.0" or s == "1" or s == "0"):
+            v *= 100.0
+        return f"{v:.1f}"
+    except ValueError:
+        return _trunc(s, 8)
+
+
+def load_cached_top_players(*, max_age_sec: int | None = None) -> dict[str, Any] | None:
+    cache_path = _top_players_cache_path()
+    try:
+        st = os.lstat(cache_path)
+        if not (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()):
+            return None
+        if max_age_sec is not None and (time.time() - st.st_mtime) >= max_age_sec:
+            return None
+        raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
+        if not raw:
+            return None
+        obj = json.loads(raw.decode("utf-8"))
+        if isinstance(obj, dict) and obj.get("ok") and isinstance(obj.get("players"), list) and obj["players"]:
+            return obj
+    except Exception:
+        pass
+    return None
+
+
+def parse_yahoo_top_players(raw: dict[str, Any], limit: int = 20) -> list[dict[str, Any]]:
+    """Parse Yahoo Fantasy NBA public read-only players sorted by season average rank (AR)."""
+    if not isinstance(raw, dict):
+        return []
+    fc = raw.get("fantasy_content")
+    if not isinstance(fc, dict):
+        return []
+    game = fc.get("game")
+    if not isinstance(game, list) or len(game) < 2 or not isinstance(game[1], dict):
+        return []
+    players_obj = game[1].get("players")
+    if not isinstance(players_obj, dict):
+        return []
+
+    cap = max(1, min(25, int(limit)))
+    try:
+        count = int(players_obj.get("count") or 0)
+    except (TypeError, ValueError):
+        count = 0
+
+    out: list[dict[str, Any]] = []
+    for idx in range(min(count, cap)):
+        wrapper = players_obj.get(str(idx))
+        if not isinstance(wrapper, dict):
+            continue
+        p_arr = wrapper.get("player")
+        if not isinstance(p_arr, list) or not p_arr or not isinstance(p_arr[0], list):
+            continue
+        info: dict[str, Any] = {}
+        for chunk in p_arr[0]:
+            if isinstance(chunk, dict):
+                info.update(chunk)
+        name_obj = info.get("name") if isinstance(info.get("name"), dict) else {}
+        name = _trunc(name_obj.get("full") or "", 40)
+        if not name:
+            continue
+        team = _norm_code(info.get("editorial_team_abbr")) or _trunc(info.get("editorial_team_abbr") or "", 6).upper()
+        pos = _trunc(info.get("display_position") or info.get("primary_position") or "", 10)
+        jersey = _trunc(info.get("uniform_number") or "", 4)
+
+        stat_map: dict[str, str] = {}
+        if len(p_arr) > 1 and isinstance(p_arr[1], dict):
+            ps = p_arr[1].get("player_stats")
+            if isinstance(ps, dict):
+                for s_entry in ps.get("stats") or []:
+                    if isinstance(s_entry, dict) and isinstance(s_entry.get("stat"), dict):
+                        sid = str(s_entry["stat"].get("stat_id") or "")
+                        sval = str(s_entry["stat"].get("value") or "")
+                        if sid:
+                            stat_map[sid] = sval
+
+        out.append({
+            "rank": len(out) + 1,
+            "id": "",
+            "name": name,
+            "team": team,
+            "pos": pos,
+            "jersey": jersey,
+            "gp": _trunc(stat_map.get("0") or "-", 6),
+            "min": _fmt_avg1(stat_map.get("2")),
+            "pts": _fmt_avg1(stat_map.get("12")),
+            "reb": _fmt_avg1(stat_map.get("15")),
+            "ast": _fmt_avg1(stat_map.get("16")),
+            "stl": _fmt_avg1(stat_map.get("17")),
+            "blk": _fmt_avg1(stat_map.get("18")),
+            "to": _fmt_avg1(stat_map.get("19")),
+            "fgPct": _fmt_yahoo_pct1(stat_map.get("5")),
+            "tpPct": _fmt_yahoo_pct1(stat_map.get("11")),
+            "ftPct": _fmt_yahoo_pct1(stat_map.get("8")),
+        })
+    return out
+
+
+def parse_espn_top_scorers(raw: dict[str, Any], limit: int = 20) -> list[dict[str, Any]]:
+    """Fallback parser for ESPN qualified NBA season scoring leaders."""
+    if not isinstance(raw, dict):
+        return []
+    cat_idx: dict[str, dict[str, int]] = {}
+    for c in raw.get("categories") or []:
+        if not isinstance(c, dict):
+            continue
+        cname = str(c.get("name") or "")
+        names = [str(n or "") for n in (c.get("names") or [])]
+        if cname and names:
+            cat_idx[cname] = {n: i for i, n in enumerate(names)}
+
+    cap = max(1, min(25, int(limit)))
+    out: list[dict[str, Any]] = []
+    for entry in raw.get("athletes") or []:
+        if not isinstance(entry, dict):
+            continue
+        ath = entry.get("athlete") if isinstance(entry.get("athlete"), dict) else {}
+        aid = str(ath.get("id") or "").strip()
+        aid_clean = aid if _ATHLETE_ID_RE.fullmatch(aid) else ""
+        name = _trunc(ath.get("displayName") or ath.get("shortName") or "", 40)
+        if not name:
+            continue
+        team = _norm_code(ath.get("teamShortName") or ath.get("teamAbbreviation")) or _trunc(ath.get("teamShortName") or "", 6).upper()
+        pos_obj = ath.get("position")
+        pos = _trunc((pos_obj.get("abbreviation") if isinstance(pos_obj, dict) else pos_obj) or "", 6)
+        jersey = _trunc(ath.get("jersey") or "", 4)
+
+        by_cat: dict[str, list[Any]] = {}
+        for c in entry.get("categories") or []:
+            if isinstance(c, dict) and isinstance(c.get("totals"), list):
+                by_cat[str(c.get("name") or "")] = c["totals"]
+
+        def get_stat(cat_name: str, field: str) -> str:
+            idx = (cat_idx.get(cat_name) or {}).get(field)
+            vals = by_cat.get(cat_name) or []
+            if idx is None or idx >= len(vals):
+                return "-"
+            return _fmt_avg1(vals[idx])
+
+        gp_idx = (cat_idx.get("general") or {}).get("gamesPlayed")
+        gen_vals = by_cat.get("general") or []
+        gp = _trunc(gen_vals[gp_idx], 6) if (gp_idx is not None and gp_idx < len(gen_vals)) else "-"
+
+        out.append({
+            "rank": len(out) + 1,
+            "id": aid_clean,
+            "name": name,
+            "team": team,
+            "pos": pos,
+            "jersey": jersey,
+            "gp": gp,
+            "min": get_stat("general", "avgMinutes"),
+            "pts": get_stat("offensive", "avgPoints"),
+            "reb": get_stat("general", "avgRebounds"),
+            "ast": get_stat("offensive", "avgAssists"),
+            "stl": get_stat("defensive", "avgSteals"),
+            "blk": get_stat("defensive", "avgBlocks"),
+            "to": get_stat("offensive", "avgTurnovers"),
+            "fgPct": get_stat("offensive", "fieldGoalPct"),
+            "tpPct": get_stat("offensive", "threePointFieldGoalPct"),
+            "ftPct": get_stat("offensive", "freeThrowPct"),
+        })
+        if len(out) >= cap:
+            break
+    return out
+
+
+def _resolve_espn_id_for_player(
+    name: str,
+    team_code: str,
+    *,
+    search_url: str = ESPN_PLAYER_SEARCH_URL,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+    deadline: float | None = None,
+) -> str:
+    q = " ".join(str(name or "").split())[:48]
+    if len(q) < 2:
+        return ""
+    qs = urllib.parse.urlencode({
+        "query": q,
+        "limit": "5",
+        "type": "player",
+        "sport": "basketball",
+        "league": "nba",
+    })
+    try:
+        raw, _ = _fetch_https_bytes(
+            f"{search_url}?{qs}",
+            allow_test_host or ESPN_WEB_HOST,
+            max_bytes=MAX_RESPONSE_BYTES,
+            extra_headers={"Accept": "application/json"},
+            ssl_ctx=ssl_ctx,
+            wall_deadline=deadline,
+        )
+        obj = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return ""
+    candidates = parse_player_search(obj if isinstance(obj, dict) else {}, None)
+    if not candidates:
+        return ""
+    want_exact = _fold_player_name(name, strip_suffix=False)
+    want_nosuf = _fold_player_name(name, strip_suffix=True)
+    want_team = _norm_code(team_code)
+
+    best_id = ""
+    best_score = -1
+    for c in candidates:
+        cid = str(c.get("id") or "")
+        if not _ATHLETE_ID_RE.fullmatch(cid):
+            continue
+        score = 0
+        cf_exact = _fold_player_name(c.get("name") or "", strip_suffix=False)
+        cf_nosuf = _fold_player_name(c.get("name") or "", strip_suffix=True)
+        if want_exact and cf_exact == want_exact:
+            score += 10
+        elif want_nosuf and cf_nosuf == want_nosuf:
+            score += 8
+        if want_team and _norm_code(c.get("team")) == want_team:
+            score += 4
+        if score > best_score:
+            best_score = score
+            best_id = cid
+    return best_id or str(candidates[0].get("id") or "")
+
+
+def fetch_top_players(
+    *,
+    force: bool = False,
+    yahoo_url: str = YAHOO_TOP_PLAYERS_URL,
+    espn_fallback_url: str = ESPN_TOP_SCORERS_URL,
+    search_url: str = ESPN_PLAYER_SEARCH_URL,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> dict[str, Any]:
+    if not force:
+        cached = load_cached_top_players(max_age_sec=TOP_PLAYERS_CACHE_TTL_SEC)
+        if cached:
+            return cached
+
+    deadline = time.monotonic() + WALL_DEADLINE_SEC
+    players: list[dict[str, Any]] = []
+    source = "yahoo_fantasy"
+
+    # Primary: Yahoo Fantasy Basketball public read-only season average rankings (sort=AR)
+    try:
+        raw_y, _ = _fetch_https_bytes(
+            yahoo_url,
+            allow_test_host or YAHOO_FANTASY_HOST,
+            max_bytes=MAX_RESPONSE_BYTES,
+            extra_headers={"Accept": "application/json"},
+            ssl_ctx=ssl_ctx,
+            wall_deadline=deadline,
+        )
+        y_obj = json.loads(raw_y.decode("utf-8"))
+        players = parse_yahoo_top_players(y_obj, limit=20)
+    except Exception:
+        players = []
+
+    if players:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futs = [
+                pool.submit(
+                    _resolve_espn_id_for_player,
+                    p["name"],
+                    p["team"],
+                    search_url=search_url,
+                    allow_test_host=allow_test_host,
+                    ssl_ctx=ssl_ctx,
+                    deadline=deadline,
+                )
+                for p in players
+            ]
+            for p, fut in zip(players, futs):
+                try:
+                    p["id"] = fut.result()
+                except Exception:
+                    p["id"] = ""
+    else:
+        # Stale cache fallback before ESPN scoring leaders fallback
+        stale = load_cached_top_players(max_age_sec=None)
+        if stale:
+            return stale
+        source = "espn_scoring"
+        raw_e, _ = _fetch_https_bytes(
+            espn_fallback_url,
+            allow_test_host or ESPN_WEB_HOST,
+            max_bytes=MAX_RESPONSE_BYTES,
+            extra_headers={"Accept": "application/json"},
+            ssl_ctx=ssl_ctx,
+            wall_deadline=deadline,
+        )
+        e_obj = json.loads(raw_e.decode("utf-8"))
+        players = parse_espn_top_scorers(e_obj, limit=20)
+
+    res = {
+        "ok": True,
+        "source": source,
+        "players": players[:20],
+    }
+    if res["players"]:
+        try:
+            _write_private_atomic(_top_players_cache_path(), json.dumps(res).encode("utf-8"))
+        except OSError:
+            pass
+    return res
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NBALens NBA helper")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -2123,6 +2468,8 @@ def main(argv: list[str] | None = None) -> int:
     pstats_p = sub.add_parser("player-stats")
     pstats_p.add_argument("athlete_id")
     pstats_p.add_argument("--force", action="store_true")
+    top_p = sub.add_parser("top-players")
+    top_p.add_argument("--force", action="store_true")
     sub.add_parser("clear-recent-players")
 
     args = parser.parse_args(argv)
@@ -2130,6 +2477,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "status":
             cfg = load_config()
             ldir, ready = _count_cached_logos()
+            cached_top = load_cached_top_players(max_age_sec=None)
             print(json.dumps({
                 "ok": True,
                 "configured": len(cfg["teams"]) > 0,
@@ -2138,6 +2486,8 @@ def main(argv: list[str] | None = None) -> int:
                 "logoDir": ldir,
                 "logosReady": ready,
                 "recentPlayers": load_recent_players(),
+                "topPlayers": (cached_top.get("players") if cached_top else []),
+                "topPlayersSource": (cached_top.get("source") if cached_top else ""),
             }))
             return 0
 
@@ -2191,6 +2541,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "player-stats":
             print(json.dumps(fetch_player_stats(args.athlete_id, force=bool(args.force))))
+            return 0
+
+        if args.cmd == "top-players":
+            print(json.dumps(fetch_top_players(force=bool(args.force))))
             return 0
 
         if args.cmd == "clear-recent-players":

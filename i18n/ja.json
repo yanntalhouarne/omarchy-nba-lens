@@ -101,6 +101,12 @@
   "players.emptyTitle": "NBA選手を検索",
   "players.emptySub": "選手名を入力して今季・昨季・通算の平均成績を確認し、選手をクリックすると直近10試合とBasketball-Referenceを開けます。",
   "players.recent": "最近の選手",
+  "players.topPlayers": "リーグTOP5選手",
+  "players.topPlayers20": "リーグTOP20選手",
+  "players.expandTop20": "TOP20を表示",
+  "players.collapseTop5": "TOP5",
+  "players.yahooRankSource": "Yahoo Fantasy",
+  "players.loadingTopPlayers": "TOP5選手を読み込み中…",
   "error.playerSearchFailed": "現在NBA選手を検索できません。",
   "error.playerStatsFailed": "現在選手の成績を読み込めません。"
 }

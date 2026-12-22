@@ -58,7 +58,10 @@ Item {
   property bool playerDetailOpen: false
   property bool loadingPlayer: false
   property string playerError: ""
-  property var recentPlayers: []
+  property var topPlayers: []
+  property string topPlayersSource: ""
+  property bool loadingTopPlayers: false
+  property bool topPlayersExpanded: false
   // Per-game score reveal map when spoilerFree is active.
   property var revealedIds: ({})
   // Draft state inside Teams & Services setup drawer.
@@ -83,7 +86,7 @@ Item {
   signal playerDetailOpened()
   signal playerDetailClosed()
   signal openPlayerRequested(string athleteId, string playerName)
-  signal clearRecentPlayersRequested()
+  signal topPlayersRequested(bool force)
 
   implicitWidth: Style.space(648)
   implicitHeight: mainCol.implicitHeight
@@ -117,6 +120,7 @@ Item {
     if (!open) {
       expandedGameId = ""
       expandedView = "watch"
+      topPlayersExpanded = false
     } else if (showSetupDrawer) {
       _syncDraftFromSaved()
     }
@@ -1019,12 +1023,13 @@ Item {
         horizontalPadding: Style.space(6)
         verticalPadding: Style.space(3)
         tooltipText: Model.neutralizeMarkup(strings.t("action.refresh"))
-        foreground: (popup.loadingSnapshot || popup.loadingStandings || popup.loadingPlayer) ? popup.accent : popup.muted
+        foreground: (popup.loadingSnapshot || popup.loadingStandings || popup.loadingPlayer || popup.loadingTopPlayers) ? popup.accent : popup.muted
         accent: popup.accent
         onClicked: {
           if (popup.activeTab === "standings") popup.standingsRequested(true)
           else if (popup.activeTab === "players") {
             if (popup.selectedPlayer && popup.selectedPlayer.id) popup.playerStatsRequested(String(popup.selectedPlayer.id), true)
+            if (!popup.playerDetailOpen) popup.topPlayersRequested(true)
           }
           else popup.refreshRequested()
         }
@@ -1615,7 +1620,10 @@ Item {
       selectedPlayer: popup.selectedPlayer
       loadingPlayer: popup.loadingPlayer
       playerError: popup.playerError
-      recentPlayers: popup.recentPlayers
+      topPlayers: popup.topPlayers
+      topPlayersSource: popup.topPlayersSource
+      loadingTopPlayers: popup.loadingTopPlayers
+      topPlayersExpanded: popup.topPlayersExpanded
       logoDir: popup.logoDir
       logosVersion: popup.logosVersion
       fg: popup.fg
@@ -1631,7 +1639,8 @@ Item {
       onDropdownClosed: popup.playerDropdownClosed()
       onPlayerRequested: function(aid, force) { popup.playerStatsRequested(aid, force) }
       onPlayerDetailRequested: popup.playerDetailOpened()
-      onClearRecentRequested: popup.clearRecentPlayersRequested()
+      onTopPlayersRefreshRequested: popup.topPlayersRequested(true)
+      onTopPlayersExpandToggled: popup.topPlayersExpanded = !popup.topPlayersExpanded
     }
 
     // ==================== TAB 5 SUBPAGE: FULL PLAYER DETAIL & LAST 10 GAMES ====================

@@ -101,6 +101,12 @@
   "players.emptyTitle": "Slå enhver NBA-spiller op",
   "players.emptySub": "Indtast et spillernavn ovenfor for at se sæson-, sidste sæson- og karrieregennemsnit, og klik på spilleren for de sidste 10 kampe og Basketball-Reference.",
   "players.recent": "Seneste spillere",
+  "players.topPlayers": "Top 5 spillere",
+  "players.topPlayers20": "Top 20 spillere",
+  "players.expandTop20": "Vis Top 20",
+  "players.collapseTop5": "Top 5",
+  "players.yahooRankSource": "Yahoo Fantasy",
+  "players.loadingTopPlayers": "Indlæser top 5 spillere…",
   "error.playerSearchFailed": "Kunne ikke søge efter NBA-spillere lige nu.",
   "error.playerStatsFailed": "Kunne ikke indlæse spillerstatistik lige nu."
 }

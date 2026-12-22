@@ -1026,10 +1026,28 @@ function buildDemoPlayerState() {
         { eventId: "401910008", epochSec: 1795143600, atVs: "vs", opponent: "DEN", result: "W", score: "122-115", min: "38", pts: "39", reb: "10", ast: "8",  stl: "1", blk: "1", to: "4", fg: "13-25", fgPct: "52.0", tp: "5-12", tpPct: "41.7", ft: "8-9",  ftPct: "88.9" }
       ]
     },
-    recent: [
-      { id: "3945274", name: "Luka Doncic", team: "LAL", pos: "G", jersey: "77", min: "36.4", pts: "36.4", reb: "6.7", ast: "7.8", brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html" },
-      { id: "5104157", name: "Victor Wembanyama", team: "SAS", pos: "F", jersey: "1", min: "31.7", pts: "31.9", reb: "12.5", ast: "3.1", brefUrl: "https://www.basketball-reference.com/players/w/wembavi01.html" },
-      { id: "3112335", name: "Nikola Jokic", team: "DEN", pos: "C", jersey: "15", min: "36.4", pts: "24.0", reb: "10.2", ast: "8.7", brefUrl: "https://www.basketball-reference.com/players/j/jokicni01.html" }
+    topPlayersSource: "yahoo_fantasy",
+    topPlayers: [
+      { rank: 1,  id: "5104157", name: "Victor Wembanyama",       team: "SAS", pos: "C",        jersey: "1",  gp: "28", min: "31.7", pts: "31.9", reb: "12.5", ast: "3.1",  stl: "1.3", blk: "3.8", to: "2.2", fgPct: "53.1", tpPct: "33.9", ftPct: "79.5" },
+      { rank: 2,  id: "3945274", name: "Luka Dončić",             team: "LAL", pos: "PG,SG",    jersey: "77", gp: "23", min: "36.4", pts: "36.4", reb: "6.7",  ast: "7.8",  stl: "1.8", blk: "0.5", to: "5.0", fgPct: "45.7", tpPct: "36.1", ftPct: "85.7" },
+      { rank: 3,  id: "5041939", name: "Cooper Flagg",            team: "DAL", pos: "SG,SF,PF", jersey: "32", gp: "26", min: "35.0", pts: "26.6", reb: "6.8",  ast: "7.7",  stl: "2.2", blk: "1.0", to: "2.9", fgPct: "48.7", tpPct: "38.2", ftPct: "82.4" },
+      { rank: 4,  id: "3975",    name: "Stephen Curry",           team: "GSW", pos: "PG",       jersey: "30", gp: "16", min: "28.0", pts: "28.9", reb: "3.6",  ast: "4.1",  stl: "0.8", blk: "0.2", to: "2.6", fgPct: "47.2", tpPct: "42.8", ftPct: "93.1" },
+      { rank: 5,  id: "3936299", name: "Jamal Murray",            team: "DEN", pos: "PG",       jersey: "27", gp: "25", min: "36.3", pts: "26.0", reb: "4.5",  ast: "5.5",  stl: "1.4", blk: "1.0", to: "2.3", fgPct: "49.1", tpPct: "41.5", ftPct: "88.9" },
+      { rank: 6,  id: "3112335", name: "Nikola Jokić",            team: "DEN", pos: "C",        jersey: "15", gp: "26", min: "36.4", pts: "24.0", reb: "10.2", ast: "8.7",  stl: "1.4", blk: "0.8", to: "3.1", fgPct: "58.4", tpPct: "37.6", ftPct: "81.2" },
+      { rank: 7,  id: "6583",    name: "Anthony Davis",           team: "WAS", pos: "PF,C",     jersey: "3",  gp: "22", min: "34.1", pts: "25.4", reb: "11.3", ast: "3.4",  stl: "1.3", blk: "2.4", to: "2.1", fgPct: "54.2", tpPct: "29.4", ftPct: "80.5" },
+      { rank: 8,  id: "4594268", name: "Anthony Edwards",         team: "MIN", pos: "SG,SF",    jersey: "5",  gp: "27", min: "35.8", pts: "27.8", reb: "5.6",  ast: "4.8",  stl: "1.5", blk: "0.7", to: "3.0", fgPct: "46.8", tpPct: "39.7", ftPct: "84.1" },
+      { rank: 9,  id: "6450",    name: "Kawhi Leonard",           team: "TOR", pos: "SF,PF",    jersey: "2",  gp: "20", min: "33.5", pts: "24.2", reb: "6.4",  ast: "3.8",  stl: "1.9", blk: "0.9", to: "1.8", fgPct: "51.6", tpPct: "40.2", ftPct: "88.6" },
+      { rank: 10, id: "3136195", name: "Karl-Anthony Towns",      team: "NYK", pos: "PF,C",     jersey: "32", gp: "26", min: "34.6", pts: "24.9", reb: "12.1", ast: "3.2",  stl: "0.9", blk: "0.9", to: "2.7", fgPct: "52.3", tpPct: "41.8", ftPct: "86.0" },
+      { rank: 11, id: "4433134", name: "Scottie Barnes",          team: "TOR", pos: "SG,SF,PF", jersey: "4",  gp: "27", min: "35.4", pts: "28.4", reb: "8.1",  ast: "6.3",  stl: "1.6", blk: "1.3", to: "2.8", fgPct: "49.5", tpPct: "35.0", ftPct: "79.8" },
+      { rank: 12, id: "4278073", name: "Shai Gilgeous-Alexander", team: "OKC", pos: "PG",       jersey: "2",  gp: "25", min: "34.2", pts: "29.6", reb: "5.2",  ast: "6.4",  stl: "1.9", blk: "0.9", to: "2.4", fgPct: "52.9", tpPct: "36.4", ftPct: "89.3" },
+      { rank: 13, id: "4433255", name: "Chet Holmgren",           team: "OKC", pos: "PF,C",     jersey: "7",  gp: "26", min: "31.9", pts: "19.8", reb: "8.9",  ast: "2.5",  stl: "0.8", blk: "2.7", to: "1.7", fgPct: "51.8", tpPct: "37.9", ftPct: "82.1" },
+      { rank: 14, id: "4396993", name: "Tyrese Haliburton",       team: "IND", pos: "PG,SG",    jersey: "0",  gp: "27", min: "34.5", pts: "21.4", reb: "3.9",  ast: "10.6", stl: "1.4", blk: "0.6", to: "2.2", fgPct: "47.9", tpPct: "39.1", ftPct: "86.4" },
+      { rank: 15, id: "4431678", name: "Tyrese Maxey",            team: "PHI", pos: "PG,SG",    jersey: "0",  gp: "26", min: "36.9", pts: "27.1", reb: "3.7",  ast: "6.5",  stl: "1.6", blk: "0.4", to: "2.1", fgPct: "46.4", tpPct: "38.5", ftPct: "87.9" },
+      { rank: 16, id: "4065648", name: "Jayson Tatum",            team: "BOS", pos: "SF,PF",    jersey: "0",  gp: "26", min: "35.0", pts: "27.5", reb: "8.6",  ast: "5.4",  stl: "1.2", blk: "0.6", to: "2.8", fgPct: "45.8", tpPct: "36.9", ftPct: "83.5" },
+      { rank: 17, id: "4432166", name: "Cade Cunningham",         team: "DET", pos: "PG,SG",    jersey: "2",  gp: "27", min: "35.6", pts: "25.2", reb: "6.3",  ast: "9.4",  stl: "1.1", blk: "0.8", to: "3.9", fgPct: "46.2", tpPct: "35.8", ftPct: "85.2" },
+      { rank: 18, id: "4066261", name: "Bam Adebayo",             team: "MIA", pos: "PF,C",     jersey: "13", gp: "26", min: "34.4", pts: "21.8", reb: "10.4", ast: "4.1",  stl: "1.4", blk: "1.1", to: "2.0", fgPct: "51.1", tpPct: "33.3", ftPct: "78.4" },
+      { rank: 19, id: "4871144", name: "Alperen Şengün",          team: "HOU", pos: "C",        jersey: "28", gp: "27", min: "33.2", pts: "22.3", reb: "10.6", ast: "5.4",  stl: "1.2", blk: "1.0", to: "2.6", fgPct: "53.7", tpPct: "31.2", ftPct: "75.6" },
+      { rank: 20, id: "4869342", name: "Dyson Daniels",           team: "ATL", pos: "PG,SG",    jersey: "5",  gp: "26", min: "33.8", pts: "15.1", reb: "5.8",  ast: "4.4",  stl: "3.1", blk: "0.8", to: "1.9", fgPct: "48.9", tpPct: "34.7", ftPct: "72.0" }
     ]
   }
 }

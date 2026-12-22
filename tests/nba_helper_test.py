@@ -777,6 +777,194 @@ class NbaHelperTests(unittest.TestCase):
         self.assertEqual(fetched["brefUrl"], "https://www.basketball-reference.com/players/d/doncilu01.html")
         self.assertTrue(os.path.isfile(os.path.join(nba_helper._cache_dir(), "player_3945274_v2.json")))
 
+    def test_yahoo_fantasy_top_players_and_espn_fallback(self) -> None:
+        yahoo_payload = {
+            "fantasy_content": {
+                "game": [
+                    {"game_key": "478", "season": "2026"},
+                    {
+                        "players": {
+                            "0": {
+                                "player": [
+                                    [
+                                        {"name": {"full": "Victor Wembanyama"}},
+                                        {"editorial_team_abbr": "SA"},
+                                        {"uniform_number": "1"},
+                                        {"display_position": "C"},
+                                    ],
+                                    {
+                                        "player_stats": {
+                                            "stats": [
+                                                {"stat": {"stat_id": "0", "value": "28"}},
+                                                {"stat": {"stat_id": "2", "value": "31.68"}},
+                                                {"stat": {"stat_id": "5", "value": ".531"}},
+                                                {"stat": {"stat_id": "8", "value": ".795"}},
+                                                {"stat": {"stat_id": "11", "value": ".339"}},
+                                                {"stat": {"stat_id": "12", "value": "31.9"}},
+                                                {"stat": {"stat_id": "15", "value": "12.5"}},
+                                                {"stat": {"stat_id": "16", "value": "3.1"}},
+                                                {"stat": {"stat_id": "17", "value": "1.3"}},
+                                                {"stat": {"stat_id": "18", "value": "3.8"}},
+                                                {"stat": {"stat_id": "19", "value": "2.2"}},
+                                            ]
+                                        }
+                                    },
+                                ]
+                            },
+                            "1": {
+                                "player": [
+                                    [
+                                        {"name": {"full": "Luka Dončić"}},
+                                        {"editorial_team_abbr": "LAL"},
+                                        {"uniform_number": "77"},
+                                        {"display_position": "PG,SG"},
+                                    ],
+                                    {
+                                        "player_stats": {
+                                            "stats": [
+                                                {"stat": {"stat_id": "0", "value": "23"}},
+                                                {"stat": {"stat_id": "2", "value": "36.39"}},
+                                                {"stat": {"stat_id": "5", "value": ".457"}},
+                                                {"stat": {"stat_id": "8", "value": ".857"}},
+                                                {"stat": {"stat_id": "11", "value": ".361"}},
+                                                {"stat": {"stat_id": "12", "value": "36.4"}},
+                                                {"stat": {"stat_id": "15", "value": "6.7"}},
+                                                {"stat": {"stat_id": "16", "value": "7.8"}},
+                                                {"stat": {"stat_id": "17", "value": "1.8"}},
+                                                {"stat": {"stat_id": "18", "value": "0.5"}},
+                                                {"stat": {"stat_id": "19", "value": "5.0"}},
+                                            ]
+                                        }
+                                    },
+                                ]
+                            },
+                            "count": 2,
+                        }
+                    },
+                ]
+            }
+        }
+        parsed = nba_helper.parse_yahoo_top_players(yahoo_payload, limit=20)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0]["rank"], 1)
+        self.assertEqual(parsed[0]["name"], "Victor Wembanyama")
+        self.assertEqual(parsed[0]["team"], "SAS")
+        self.assertEqual(parsed[0]["min"], "31.7")
+        self.assertEqual(parsed[0]["to"], "2.2")
+        self.assertEqual(parsed[0]["fgPct"], "53.1")
+        self.assertEqual(parsed[0]["tpPct"], "33.9")
+        self.assertEqual(parsed[0]["ftPct"], "79.5")
+        self.assertEqual(parsed[1]["rank"], 2)
+        self.assertEqual(parsed[1]["min"], "36.4")
+        self.assertEqual(parsed[1]["to"], "5.0")
+        self.assertEqual(parsed[1]["fgPct"], "45.7")
+        self.assertEqual(parsed[1]["tpPct"], "36.1")
+        self.assertEqual(parsed[1]["ftPct"], "85.7")
+
+        # Cap at 20 even when upstream payload has more than 20 players
+        many_players = {str(i): yahoo_payload["fantasy_content"]["game"][1]["players"]["0"] for i in range(22)}
+        many_players["count"] = 22
+        many_parsed = nba_helper.parse_yahoo_top_players({"fantasy_content": {"game": [{}, {"players": many_players}]}}, limit=20)
+        self.assertEqual(len(many_parsed), 20)
+        self.assertEqual(many_parsed[19]["rank"], 20)
+
+        espn_fallback_payload = {
+            "categories": [
+                {"name": "general", "names": ["gamesPlayed", "avgMinutes", "avgRebounds"]},
+                {"name": "offensive", "names": ["avgPoints", "avgAssists", "avgTurnovers", "fieldGoalPct", "threePointFieldGoalPct", "freeThrowPct"]},
+                {"name": "defensive", "names": ["avgSteals", "avgBlocks"]},
+            ],
+            "athletes": [
+                {
+                    "athlete": {"id": "3945274", "displayName": "Luka Doncic", "teamShortName": "LAL", "position": {"abbreviation": "G"}},
+                    "categories": [
+                        {"name": "general", "totals": ["23", "36.4", "6.7"]},
+                        {"name": "offensive", "totals": ["36.4", "7.8", "5.0", "45.7", "36.1", "85.7"]},
+                        {"name": "defensive", "totals": ["1.8", "0.5"]},
+                    ],
+                }
+            ],
+        }
+
+        cert, key = _make_self_signed_cert(self._tmp.name)
+        y_body = json.dumps(yahoo_payload).encode("utf-8")
+        e_body = json.dumps(espn_fallback_payload).encode("utf-8")
+        fail_yahoo = {"flag": False}
+
+        class TopHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path.startswith("/yahoo"):
+                    if fail_yahoo["flag"]:
+                        self.send_response(503)
+                        self.end_headers()
+                        return
+                    body = y_body
+                elif self.path.startswith("/espn-top"):
+                    body = e_body
+                elif self.path.startswith("/search"):
+                    if "Wembanyama" in self.path:
+                        res = {"items": [{"id": "5104157", "displayName": "Victor Wembanyama", "teamRelationships": [{"core": {"abbreviation": "SAS"}}]}]}
+                    else:
+                        res = {"items": [{"id": "3945274", "displayName": "Luka Doncic", "teamRelationships": [{"core": {"abbreviation": "LAL"}}]}]}
+                    body = json.dumps(res).encode("utf-8")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, fmt: str, *args) -> None:
+                pass
+
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(cert, key)
+        client_ctx = ssl.create_default_context(cafile=cert)
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), TopHandler)
+        httpd.socket = server_ctx.wrap_socket(httpd.socket, server_side=True)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            res = nba_helper.fetch_top_players(
+                force=True,
+                yahoo_url=f"https://127.0.0.1:{port}/yahoo",
+                espn_fallback_url=f"https://127.0.0.1:{port}/espn-top",
+                search_url=f"https://127.0.0.1:{port}/search",
+                allow_test_host="127.0.0.1",
+                ssl_ctx=client_ctx,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["source"], "yahoo_fantasy")
+            self.assertEqual(res["players"][0]["id"], "5104157")
+            self.assertEqual(res["players"][1]["id"], "3945274")
+            self.assertTrue(os.path.isfile(nba_helper._top_players_cache_path()))
+
+            # Remove cache and force Yahoo 503 -> falls back cleanly to ESPN scoring leaders
+            os.unlink(nba_helper._top_players_cache_path())
+            fail_yahoo["flag"] = True
+            fb = nba_helper.fetch_top_players(
+                force=True,
+                yahoo_url=f"https://127.0.0.1:{port}/yahoo",
+                espn_fallback_url=f"https://127.0.0.1:{port}/espn-top",
+                search_url=f"https://127.0.0.1:{port}/search",
+                allow_test_host="127.0.0.1",
+                ssl_ctx=client_ctx,
+            )
+            self.assertTrue(fb["ok"])
+            self.assertEqual(fb["source"], "espn_scoring")
+            self.assertEqual(fb["players"][0]["id"], "3945274")
+            self.assertEqual(fb["players"][0]["to"], "5.0")
+            self.assertEqual(fb["players"][0]["fgPct"], "45.7")
+            self.assertEqual(fb["players"][0]["tpPct"], "36.1")
+            self.assertEqual(fb["players"][0]["ftPct"], "85.7")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

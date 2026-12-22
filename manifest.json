@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.yanntalhouarne.nba-lens",
   "name": "NBALens",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "author": "Yann Talhouarne",
   "license": "MIT",
-  "description": "Follow your favorite NBA teams from the Omarchy bar: official team logos, live scores with 1-click Hide Scores spoiler mode, player lookup with season/last-season/career averages & Last 10 Games detail page with Basketball-Reference links, in-panel box scores, team stats & conference standings, upcoming & past games with YouTube highlights, and direct-to-game streaming links",
+  "description": "Follow your favorite NBA teams from the Omarchy bar: official team logos, live scores with 1-click Hide Scores spoiler mode, Yahoo Fantasy Top 5 / Top 20 league rankings & player lookup with Season/Last Season/Career averages and Last 10 Games detail page with Basketball-Reference links, in-panel box scores, team stats & conference standings, upcoming & past games with YouTube highlights, and direct-to-game streaming links",
   "homepage": "https://github.com/yanntalhouarne/omarchy-nba-lens",
   "repository": "https://github.com/yanntalhouarne/omarchy-nba-lens",
   "kinds": [

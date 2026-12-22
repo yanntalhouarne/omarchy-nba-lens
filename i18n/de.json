@@ -101,6 +101,12 @@
   "players.emptyTitle": "Beliebigen NBA-Spieler nachschlagen",
   "players.emptySub": "Gib oben einen Spielernamen ein für Saison-, Vorsaison- und Karriereschnitt — klicke auf den Spieler für die letzten 10 Spiele und Basketball-Reference.",
   "players.recent": "Zuletzt angesehen",
+  "players.topPlayers": "Top 5 Spieler",
+  "players.topPlayers20": "Top 20 Spieler",
+  "players.expandTop20": "Top 20 zeigen",
+  "players.collapseTop5": "Top 5",
+  "players.yahooRankSource": "Yahoo Fantasy",
+  "players.loadingTopPlayers": "Lade Top 5 Spieler…",
   "error.playerSearchFailed": "Spielersuche derzeit nicht möglich.",
   "error.playerStatsFailed": "Spielerstatistiken konnten nicht geladen werden."
 }

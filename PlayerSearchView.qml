@@ -19,7 +19,10 @@ Item {
   property var selectedPlayer: null
   property bool loadingPlayer: false
   property string playerError: ""
-  property var recentPlayers: []
+  property var topPlayers: []
+  property string topPlayersSource: ""
+  property bool loadingTopPlayers: false
+  property bool topPlayersExpanded: false
 
   property string logoDir: ""
   property int logosVersion: 0
@@ -38,11 +41,15 @@ Item {
   signal dropdownClosed()
   signal playerRequested(string athleteId, bool force)
   signal playerDetailRequested()
-  signal clearRecentRequested()
+  signal topPlayersRefreshRequested()
+  signal topPlayersExpandToggled()
 
   readonly property bool searchFocused: searchInput.activeFocus
   readonly property var resArr: Model.toArray(searchResults)
-  readonly property var recArr: Model.toArray(recentPlayers)
+  readonly property var topArr: Model.toArray(topPlayers)
+  readonly property bool canExpandTop: topArr.length > 5
+  readonly property bool showExpandedTop: topPlayersExpanded && canExpandTop
+  readonly property var visibleTopArr: showExpandedTop ? topArr.slice(0, 20) : topArr.slice(0, 5)
 
   property int highlightedIndex: 0
   property bool suppressDebounce: false
@@ -701,7 +708,7 @@ Item {
 
     // ==================== EMPTY WELCOME STATE ====================
     Rectangle {
-      visible: !root.selectedPlayer && !root.dropdownOpen && !root.loadingPlayer
+      visible: !root.selectedPlayer && !root.dropdownOpen && !root.loadingPlayer && !root.showExpandedTop
       width: parent.width
       radius: root._radius()
       color: root.cardBg
@@ -739,124 +746,305 @@ Item {
       }
     }
 
-    // ==================== RECENT PLAYERS STRIP ====================
+    // ==================== TOP 5 / TOP 20 NBA PLAYERS STRIP (YAHOO FANTASY SEASON AVG) ====================
     Column {
-      visible: root.recArr.length > 0 && !root.dropdownOpen
+      visible: !root.dropdownOpen && (root.topArr.length > 0 || root.loadingTopPlayers)
       width: parent.width
-      spacing: Style.space(4)
+      spacing: Style.space(5)
 
       RowLayout {
         width: parent.width
         spacing: Style.space(6)
 
         PlainText {
-          text: "󰋚"
-          color: root.muted
+          text: "󰔸"
+          color: root.accent
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
         }
 
         PlainText {
-          text: root._t("players.recent")
+          text: root.showExpandedTop ? root._t("players.topPlayers20") : root._t("players.topPlayers")
           color: root.muted
           font.family: Style.font.family
           font.pixelSize: Math.max(9, Style.font.caption - 1)
           font.bold: true
         }
 
-        Item { Layout.fillWidth: true }
-
         Rectangle {
+          visible: root.topPlayersSource === "yahoo_fantasy"
           radius: Style.space(3)
-          color: clearRecMouse.containsMouse ? Qt.rgba(root.critCol.r, root.critCol.g, root.critCol.b, 0.14) : "transparent"
-          implicitWidth: clearRecLbl.implicitWidth + Style.space(10)
-          implicitHeight: Style.space(18)
+          color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.11)
+          border.width: Style.spacing.hairline
+          border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.34)
+          implicitWidth: srcLbl.implicitWidth + Style.space(10)
+          implicitHeight: Style.space(16)
+          Layout.alignment: Qt.AlignVCenter
 
           PlainText {
-            id: clearRecLbl
+            id: srcLbl
             anchors.centerIn: parent
-            text: root._t("action.clearTeams")
-            color: clearRecMouse.containsMouse ? root.critCol : root.muted
+            text: root._t("players.yahooRankSource")
+            color: root.accent
             font.family: Style.font.family
-            font.pixelSize: Math.max(8, Style.font.caption - 2)
+            font.pixelSize: Math.max(7, Style.font.caption - 3)
+            font.bold: true
+          }
+        }
+
+        Item { Layout.fillWidth: true }
+
+        // Expand Top 5 <-> Top 20 toggle button
+        Rectangle {
+          visible: root.canExpandTop
+          radius: Style.space(3)
+          color: root.showExpandedTop
+            ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, expMouse.containsMouse ? 0.24 : 0.16)
+            : (expMouse.containsMouse ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.14) : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.05))
+          border.width: Style.spacing.hairline
+          border.color: (root.showExpandedTop || expMouse.containsMouse)
+            ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.55)
+            : root.cardBorder
+          implicitWidth: expRow.implicitWidth + Style.space(10)
+          implicitHeight: Style.space(19)
+          Layout.alignment: Qt.AlignVCenter
+
+          Row {
+            id: expRow
+            anchors.centerIn: parent
+            spacing: Style.space(4)
+
+            PlainText {
+              text: root.showExpandedTop ? root._t("players.collapseTop5") : root._t("players.expandTop20")
+              color: (root.showExpandedTop || expMouse.containsMouse) ? root.accent : root.fg
+              font.family: Style.font.family
+              font.pixelSize: Math.max(8, Style.font.caption - 2)
+              font.bold: true
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            PlainText {
+              text: root.showExpandedTop ? "▴" : "▾"
+              color: (root.showExpandedTop || expMouse.containsMouse) ? root.accent : root.muted
+              font.family: Style.font.family
+              font.pixelSize: Math.max(8, Style.font.caption - 2)
+              anchors.verticalCenter: parent.verticalCenter
+            }
           }
 
           MouseArea {
-            id: clearRecMouse
+            id: expMouse
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.clearRecentRequested()
+            onClicked: root.topPlayersExpandToggled()
+          }
+        }
+
+        Rectangle {
+          radius: Style.space(3)
+          color: topRefMouse.containsMouse ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.14) : "transparent"
+          implicitWidth: Style.space(20)
+          implicitHeight: Style.space(19)
+
+          PlainText {
+            anchors.centerIn: parent
+            text: "󰑐"
+            color: (root.loadingTopPlayers || topRefMouse.containsMouse) ? root.accent : root.muted
+            font.family: Style.font.family
+            font.pixelSize: Math.max(9, Style.font.caption - 1)
+          }
+
+          MouseArea {
+            id: topRefMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.topPlayersRefreshRequested()
           }
         }
       }
 
-      Column {
+      Rectangle {
+        visible: root.loadingTopPlayers && root.topArr.length === 0
         width: parent.width
-        spacing: Style.space(3)
+        implicitHeight: Style.space(36)
+        radius: Style.space(4)
+        color: root.cardBg
+        border.width: Style.spacing.hairline
+        border.color: root.cardBorder
 
-        Repeater {
-          model: root.recArr.slice(0, 5)
+        PlainText {
+          anchors.centerIn: parent
+          text: root._t("players.loadingTopPlayers")
+          color: root.muted
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+      }
 
-          delegate: Rectangle {
-            id: recRow
-            required property var modelData
-            readonly property bool isCur: Boolean(root.selectedPlayer && String(root.selectedPlayer.id) === String(modelData.id))
+      // Table Header + Scrollable Rows for Top 5 / Top 20
+      Rectangle {
+        visible: root.visibleTopArr.length > 0
+        width: parent.width
+        radius: root._radius()
+        color: root.cardBg
+        border.width: Style.spacing.hairline
+        border.color: root.cardBorder
+        implicitHeight: topTblWrap.implicitHeight + Style.space(10)
 
+        Column {
+          id: topTblWrap
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: Style.space(5)
+          spacing: Style.space(3)
+
+          // Column Headers
+          Rectangle {
             width: parent.width
-            implicitHeight: Style.space(30)
-            radius: Style.space(4)
-            color: recMouse.containsMouse
-              ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.12)
-              : (isCur ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06) : root.cardBg)
-            border.width: Style.spacing.hairline
-            border.color: isCur ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.42) : root.cardBorder
-
-            MouseArea {
-              id: recMouse
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.playerRequested(String(recRow.modelData.id), false)
-            }
+            implicitHeight: Style.space(20)
+            radius: Style.space(3)
+            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
 
             RowLayout {
               anchors.fill: parent
-              anchors.leftMargin: Style.space(7)
-              anchors.rightMargin: Style.space(7)
-              spacing: Style.space(7)
+              anchors.leftMargin: Style.space(6)
+              anchors.rightMargin: Style.space(6)
+              spacing: Style.space(3)
 
-              TeamBadge {
-                teamCode: String(recRow.modelData.team || "NBA")
-                logoDir: root.logoDir
-                logosVersion: root.logosVersion
-                compact: true
-                Layout.alignment: Qt.AlignVCenter
-              }
+              PlainText { Layout.preferredWidth: Style.space(24); horizontalAlignment: Text.AlignHCenter; text: "#"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.fillWidth: true; text: root._t("stats.colPlayer"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(30); horizontalAlignment: Text.AlignRight; text: "MIN"; color: root.accent; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(30); horizontalAlignment: Text.AlignRight; text: "PTS"; color: root.fg; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(28); horizontalAlignment: Text.AlignRight; text: "REB"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(28); horizontalAlignment: Text.AlignRight; text: "AST"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(24); horizontalAlignment: Text.AlignRight; text: "STL"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(24); horizontalAlignment: Text.AlignRight; text: "BLK"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(24); horizontalAlignment: Text.AlignRight; text: "TO"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(33); horizontalAlignment: Text.AlignRight; text: "FG%"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(33); horizontalAlignment: Text.AlignRight; text: "3P%"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+              PlainText { Layout.preferredWidth: Style.space(33); horizontalAlignment: Text.AlignRight; text: "FT%"; color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2); font.bold: true }
+            }
+          }
 
-              PlainText {
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: String(recRow.modelData.name || "")
-                color: root.fg
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                font.bold: recRow.isCur
-              }
+          Flickable {
+            width: parent.width
+            height: root.showExpandedTop
+              ? Math.min(root.selectedPlayer ? Style.space(204) : Style.space(402), topListCol.implicitHeight)
+              : topListCol.implicitHeight
+            contentWidth: width
+            contentHeight: topListCol.implicitHeight
+            clip: true
+            interactive: root.showExpandedTop && topListCol.implicitHeight > height
+            boundsBehavior: Flickable.StopAtBounds
 
-              PlainText {
-                text: String(recRow.modelData.min || "-") + " " + root._t("players.colMpg")
-                color: root.accent
-                font.family: Style.font.family
-                font.pixelSize: Math.max(9, Style.font.caption - 1)
-                font.bold: true
-              }
+            Column {
+              id: topListCol
+              width: parent.width
+              spacing: 1
 
-              PlainText {
-                text: String(recRow.modelData.pts || "-") + "p · " + String(recRow.modelData.reb || "-") + "r · " + String(recRow.modelData.ast || "-") + "a"
-                color: root.muted
-                font.family: Style.font.family
-                font.pixelSize: Math.max(9, Style.font.caption - 1)
+              Repeater {
+                model: root.visibleTopArr
+
+                delegate: Rectangle {
+                  id: topRow
+                  required property var modelData
+                  required property int index
+                  readonly property int rankNum: Number(modelData.rank) || (index + 1)
+                  readonly property bool isCur: Boolean(root.selectedPlayer && modelData.id && String(root.selectedPlayer.id) === String(modelData.id))
+
+                  width: topListCol.width
+                  implicitHeight: Style.space(28)
+                  radius: Style.space(3)
+                  color: topMouse.containsMouse
+                    ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.14)
+                    : (isCur
+                      ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.09)
+                      : (index % 2 === 1 ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.03) : "transparent"))
+                  border.width: isCur ? Style.spacing.hairline : 0
+                  border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.48)
+
+                  MouseArea {
+                    id: topMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                      if (topRow.modelData.id) {
+                        root.pickPlayer(topRow.modelData)
+                      } else if (topRow.modelData.name) {
+                        root.searchRequested(String(topRow.modelData.name))
+                      }
+                    }
+                  }
+
+                  RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Style.space(6)
+                    anchors.rightMargin: Style.space(6)
+                    spacing: Style.space(3)
+
+                    Rectangle {
+                      Layout.preferredWidth: Style.space(24)
+                      Layout.preferredHeight: Style.space(17)
+                      Layout.alignment: Qt.AlignVCenter
+                      radius: Style.space(3)
+                      color: topRow.rankNum === 1
+                        ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18)
+                        : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.05)
+                      border.width: Style.spacing.hairline
+                      border.color: topRow.rankNum === 1
+                        ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.45)
+                        : root.cardBorder
+
+                      PlainText {
+                        anchors.centerIn: parent
+                        text: "#" + String(topRow.rankNum)
+                        color: topRow.rankNum === 1 ? root.accent : root.muted
+                        font.family: Style.font.family
+                        font.pixelSize: Math.max(7, Style.font.caption - 3)
+                        font.bold: true
+                      }
+                    }
+
+                    RowLayout {
+                      Layout.fillWidth: true
+                      spacing: Style.space(5)
+
+                      TeamBadge {
+                        teamCode: String(topRow.modelData.team || "NBA")
+                        logoDir: root.logoDir
+                        logosVersion: root.logosVersion
+                        compact: true
+                        Layout.alignment: Qt.AlignVCenter
+                      }
+
+                      PlainText {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: String(topRow.modelData.name || "")
+                        color: topMouse.containsMouse ? root.accent : root.fg
+                        font.family: Style.font.family
+                        font.pixelSize: Math.max(9, Style.font.caption - 1)
+                        font.bold: topRow.isCur || topRow.rankNum === 1
+                        Layout.alignment: Qt.AlignVCenter
+                      }
+                    }
+
+                    PlainText { Layout.preferredWidth: Style.space(30); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.min || "-"); color: root.accent; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
+                    PlainText { Layout.preferredWidth: Style.space(30); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.pts || "-"); color: root.fg; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1); font.bold: true }
+                    PlainText { Layout.preferredWidth: Style.space(28); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.reb || "-"); color: root.fg; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1) }
+                    PlainText { Layout.preferredWidth: Style.space(28); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.ast || "-"); color: root.fg; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1) }
+                    PlainText { Layout.preferredWidth: Style.space(24); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.stl || "-"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
+                    PlainText { Layout.preferredWidth: Style.space(24); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.blk || "-"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
+                    PlainText { Layout.preferredWidth: Style.space(24); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.to || "-"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
+                    PlainText { Layout.preferredWidth: Style.space(33); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.fgPct || "-"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
+                    PlainText { Layout.preferredWidth: Style.space(33); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.tpPct || "-"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
+                    PlainText { Layout.preferredWidth: Style.space(33); horizontalAlignment: Text.AlignRight; text: String(topRow.modelData.ftPct || "-"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(8, Style.font.caption - 2) }
+                  }
+                }
               }
             }
           }

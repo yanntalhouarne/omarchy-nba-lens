@@ -101,6 +101,12 @@
   "players.emptyTitle": "Look up any NBA player",
   "players.emptySub": "Enter a player name above to view season, last season, and career averages, then click the player to inspect their last 10 games and Basketball-Reference page.",
   "players.recent": "Recent Players",
+  "players.topPlayers": "Top 5 Players",
+  "players.topPlayers20": "Top 20 Players",
+  "players.expandTop20": "Show Top 20",
+  "players.collapseTop5": "Top 5",
+  "players.yahooRankSource": "Yahoo Fantasy",
+  "players.loadingTopPlayers": "Loading top 5 players…",
   "error.playerSearchFailed": "Could not search NBA players right now.",
   "error.playerStatsFailed": "Could not load player season averages right now."
 }

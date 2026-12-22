@@ -57,7 +57,10 @@ BarWidget {
   property bool playerDetailOpen: false
   property bool loadingPlayer: false
   property string playerError: ""
-  property var recentPlayers: []
+  property var topPlayers: []
+  property string topPlayersSource: ""
+  property bool loadingTopPlayers: false
+  property double topPlayersFetchedAtMs: 0
   property string queuedPlayerQuery: ""
   property string queuedPlayerId: ""
   property bool queuedPlayerForce: false
@@ -75,7 +78,8 @@ BarWidget {
   readonly property var effectiveStandings: demoMode ? Model.buildDemoStandings() : standingsData
   readonly property var effectivePlayerResults: (demoMode && demoPlayerData) ? demoPlayerData.results : playerSearchResults
   readonly property var effectiveSelectedPlayer: (demoMode && demoPlayerData) ? demoPlayerData.selected : selectedPlayer
-  readonly property var effectiveRecentPlayers: (demoMode && demoPlayerData) ? demoPlayerData.recent : recentPlayers
+  readonly property var effectiveTopPlayers: (demoMode && demoPlayerData) ? demoPlayerData.topPlayers : topPlayers
+  readonly property string effectiveTopPlayersSource: (demoMode && demoPlayerData) ? String(demoPlayerData.topPlayersSource || "") : topPlayersSource
 
   readonly property string barState: Model.computeBarState(effectiveConfigured, effectiveLive, effectiveUpcoming)
   readonly property bool showBarPill: barDisplayMode === "pill" && !vertical && effectiveConfigured
@@ -164,6 +168,7 @@ BarWidget {
       if (logosVersion === 0) ensureLogos()
       refreshSnapshot(false)
       if (activeTab === "standings") requestStandings(false)
+      if (activeTab === "players") requestTopPlayers(false)
     }
   }
 
@@ -335,11 +340,22 @@ BarWidget {
     playerStatsWatchdog.restart()
   }
 
-  function clearRecentPlayers() {
-    if (demoMode || clearRecentPlayersProc.running) return
-    clearRecentPlayersProc.buf = ""
-    clearRecentPlayersProc.command = ["python3", "-B", helperPath, "clear-recent-players"]
-    clearRecentPlayersProc.running = true
+  function requestTopPlayers(force) {
+    if (demoMode) return
+    if (!force && Model.toArray(root.topPlayers).length > 0 && root.topPlayersFetchedAtMs > 0 && (Date.now() - root.topPlayersFetchedAtMs) < 1800000) {
+      return
+    }
+    if (topPlayersProc.running) {
+      if (!force) return
+      topPlayersProc.running = false
+    }
+    root.loadingTopPlayers = true
+    topPlayersProc.buf = ""
+    var cmd = ["python3", "-B", helperPath, "top-players"]
+    if (force) cmd.push("--force")
+    topPlayersProc.command = cmd
+    topPlayersProc.running = true
+    topPlayersWatchdog.restart()
   }
 
   function openPlayerProfile(athleteId, playerName) {
@@ -350,6 +366,7 @@ BarWidget {
     root.playerDetailOpen = false
     root.playerDropdownOpen = false
     root.playerError = ""
+    root.requestTopPlayers(false)
     if (pname) root.playerSearchQuery = pname
     if (/^[0-9]{1,10}$/.test(aid)) {
       if (!root.selectedPlayer || String(root.selectedPlayer.id || "") !== aid) {
@@ -373,6 +390,7 @@ BarWidget {
     logosWatchdog.stop()
     playerSearchWatchdog.stop()
     playerStatsWatchdog.stop()
+    topPlayersWatchdog.stop()
     if (statusProc.running) statusProc.running = false
     if (logosProc.running) logosProc.running = false
     if (snapshotProc.running) snapshotProc.running = false
@@ -380,7 +398,7 @@ BarWidget {
     if (standingsProc.running) standingsProc.running = false
     if (playerSearchProc.running) playerSearchProc.running = false
     if (playerStatsProc.running) playerStatsProc.running = false
-    if (clearRecentPlayersProc.running) clearRecentPlayersProc.running = false
+    if (topPlayersProc.running) topPlayersProc.running = false
     if (saveProc.running) {
       saveProc.payload = ""
       saveProc.stdinEnabled = false
@@ -486,6 +504,18 @@ BarWidget {
   }
 
   Timer {
+    id: topPlayersWatchdog
+    interval: 15000
+    repeat: false
+    onTriggered: {
+      if (topPlayersProc.running) {
+        topPlayersProc.running = false
+        root.loadingTopPlayers = false
+      }
+    }
+  }
+
+  Timer {
     id: toastTimer
     interval: 3500
     repeat: false
@@ -512,7 +542,8 @@ BarWidget {
             root.configured = Boolean(d.configured)
             if (Array.isArray(d.teams)) root.followedTeams = d.teams
             if (Array.isArray(d.myServices)) root.myServices = d.myServices
-            if (Array.isArray(d.recentPlayers)) root.recentPlayers = d.recentPlayers
+            if (Array.isArray(d.topPlayers) && d.topPlayers.length > 0) root.topPlayers = d.topPlayers
+            if (d.topPlayersSource) root.topPlayersSource = String(d.topPlayersSource)
             if (d.logoDir) root.logoDir = String(d.logoDir)
             var readyCount = Number(d.logosReady) || 0
             if (readyCount > 0 && root.logosVersion === 0) root.logosVersion = 1
@@ -708,7 +739,6 @@ BarWidget {
           var d = JSON.parse(raw)
           if (code === 0 && d && d.ok) {
             root.selectedPlayer = d
-            if (Array.isArray(d.recentPlayers)) root.recentPlayers = d.recentPlayers
             root.playerError = ""
             return
           }
@@ -723,15 +753,29 @@ BarWidget {
   }
 
   Process {
-    id: clearRecentPlayersProc
+    id: topPlayersProc
     property string buf: ""
     stdout: SplitParser {
       splitMarker: ""
-      onRead: function(chunk) { clearRecentPlayersProc.buf += chunk }
+      onRead: function(chunk) { topPlayersProc.buf += chunk }
     }
     onExited: function(code) {
-      clearRecentPlayersProc.buf = ""
-      if (code === 0) root.recentPlayers = []
+      if (topPlayersProc.running) return
+      topPlayersWatchdog.stop()
+      root.loadingTopPlayers = false
+      var raw = topPlayersProc.buf.trim()
+      topPlayersProc.buf = ""
+      if (code === 0 && raw) {
+        try {
+          var d = JSON.parse(raw)
+          if (d && d.ok && Array.isArray(d.players)) {
+            root.topPlayers = d.players
+            root.topPlayersSource = String(d.source || "")
+            root.topPlayersFetchedAtMs = Date.now()
+            return
+          }
+        } catch (e) {}
+      }
     }
   }
 
@@ -926,13 +970,16 @@ BarWidget {
       playerDetailOpen: root.playerDetailOpen
       loadingPlayer: root.loadingPlayer
       playerError: root.playerError
-      recentPlayers: root.effectiveRecentPlayers
+      topPlayers: root.effectiveTopPlayers
+      topPlayersSource: root.effectiveTopPlayersSource
+      loadingTopPlayers: root.loadingTopPlayers
 
       onTabSelected: function(tab) {
         root.activeTab = tab
         root.setupOpen = false
         root.playerDetailOpen = false
         if (tab === "standings") root.requestStandings(false)
+        if (tab === "players") root.requestTopPlayers(false)
       }
       onSetupToggled: function() { root.setupOpen = !root.setupOpen }
       onBarDisplayChanged: function(mode) { root.setBarDisplay(mode) }
@@ -952,7 +999,7 @@ BarWidget {
       }
       onPlayerDetailClosed: root.playerDetailOpen = false
       onOpenPlayerRequested: function(aid, pname) { root.openPlayerProfile(aid, pname) }
-      onClearRecentPlayersRequested: root.clearRecentPlayers()
+      onTopPlayersRequested: function(force) { root.requestTopPlayers(force) }
     }
   }
 }

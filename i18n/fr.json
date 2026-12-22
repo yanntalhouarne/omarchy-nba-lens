@@ -101,6 +101,12 @@
   "players.emptyTitle": "Rechercher un joueur NBA",
   "players.emptySub": "Saisissez un nom ci-dessus pour voir ses moyennes de saison, de la saison précédente et en carrière, puis cliquez sur le joueur pour ses 10 derniers matchs et Basketball-Reference.",
   "players.recent": "Joueurs récents",
+  "players.topPlayers": "Top 5 joueurs",
+  "players.topPlayers20": "Top 20 joueurs",
+  "players.expandTop20": "Voir Top 20",
+  "players.collapseTop5": "Top 5",
+  "players.yahooRankSource": "Yahoo Fantasy",
+  "players.loadingTopPlayers": "Chargement du top 5…",
   "error.playerSearchFailed": "Impossible de rechercher des joueurs pour le moment.",
   "error.playerStatsFailed": "Impossible de charger les statistiques du joueur."
 }
