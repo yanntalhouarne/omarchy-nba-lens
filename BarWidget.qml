@@ -48,7 +48,21 @@ BarWidget {
   property string standingsError: ""
   property double standingsFetchedAtMs: 0
 
+  // Player lookup state (Tab 5: Players)
+  property string playerSearchQuery: ""
+  property var playerSearchResults: []
+  property bool searchingPlayers: false
+  property bool playerDropdownOpen: false
+  property var selectedPlayer: null
+  property bool loadingPlayer: false
+  property string playerError: ""
+  property var recentPlayers: []
+  property string queuedPlayerQuery: ""
+  property string queuedPlayerId: ""
+  property bool queuedPlayerForce: false
+
   readonly property var demoData: demoMode ? Model.buildDemoState() : null
+  readonly property var demoPlayerData: demoMode ? Model.buildDemoPlayerState() : null
   readonly property bool effectiveConfigured: (demoMode && demoData) ? demoData.configured : configured
   readonly property var effectiveTeams: (demoMode && demoData) ? demoData.teams : followedTeams
   readonly property var effectiveServices: (demoMode && demoData) ? demoData.myServices : myServices
@@ -58,6 +72,9 @@ BarWidget {
   readonly property var effectiveRecent: (demoMode && demoData) ? demoData.recentGames : recentGames
   readonly property var effectiveLeague: (demoMode && demoData) ? demoData.leagueGames : leagueGames
   readonly property var effectiveStandings: demoMode ? Model.buildDemoStandings() : standingsData
+  readonly property var effectivePlayerResults: (demoMode && demoPlayerData) ? demoPlayerData.results : playerSearchResults
+  readonly property var effectiveSelectedPlayer: (demoMode && demoPlayerData) ? demoPlayerData.selected : selectedPlayer
+  readonly property var effectiveRecentPlayers: (demoMode && demoPlayerData) ? demoPlayerData.recent : recentPlayers
 
   readonly property string barState: Model.computeBarState(effectiveConfigured, effectiveLive, effectiveUpcoming)
   readonly property bool showBarPill: barDisplayMode === "pill" && !vertical && effectiveConfigured
@@ -261,6 +278,68 @@ BarWidget {
     standingsWatchdog.restart()
   }
 
+  function runPlayerSearch(query) {
+    var q = String(query || "").trim()
+    playerSearchQuery = q
+    playerError = ""
+    if (demoMode) return
+    if (q.length < 2) {
+      playerSearchResults = []
+      searchingPlayers = false
+      playerDropdownOpen = false
+      return
+    }
+    playerDropdownOpen = true
+    if (playerSearchProc.running) {
+      queuedPlayerQuery = q
+      searchingPlayers = true
+      return
+    }
+    searchingPlayers = true
+    playerSearchProc.buf = ""
+    playerSearchProc.activeQuery = q
+    playerSearchProc.command = ["python3", "-B", helperPath, "player-search", q]
+    playerSearchProc.running = true
+    playerSearchWatchdog.restart()
+  }
+
+  function clearPlayerSearch() {
+    playerSearchQuery = ""
+    queuedPlayerQuery = ""
+    playerSearchResults = []
+    searchingPlayers = false
+    playerDropdownOpen = false
+    playerError = ""
+  }
+
+  function requestPlayerStats(athleteId, force) {
+    var aid = String(athleteId || "").trim()
+    if (!/^[0-9]{1,10}$/.test(aid)) return
+    playerDropdownOpen = false
+    playerError = ""
+    if (demoMode) return
+    if (playerStatsProc.running) {
+      queuedPlayerId = aid
+      queuedPlayerForce = Boolean(force)
+      loadingPlayer = true
+      return
+    }
+    loadingPlayer = true
+    playerStatsProc.buf = ""
+    var cmd = ["python3", "-B", helperPath, "player-stats", aid]
+    if (force) cmd.push("--force")
+    playerStatsProc.command = cmd
+    playerStatsProc.running = true
+    playerStatsWatchdog.restart()
+  }
+
+  function clearRecentPlayers() {
+    if (demoMode || clearRecentPlayersProc.running) return
+    clearRecentPlayersProc.buf = ""
+    clearRecentPlayersProc.command = ["python3", "-B", helperPath, "clear-recent-players"]
+    clearRecentPlayersProc.running = true
+  }
+
   Component.onCompleted: {
     if (!demoMode) checkStatus()
   }
@@ -271,11 +350,16 @@ BarWidget {
     statsWatchdog.stop()
     standingsWatchdog.stop()
     logosWatchdog.stop()
+    playerSearchWatchdog.stop()
+    playerStatsWatchdog.stop()
     if (statusProc.running) statusProc.running = false
     if (logosProc.running) logosProc.running = false
     if (snapshotProc.running) snapshotProc.running = false
     if (statsProc.running) statsProc.running = false
     if (standingsProc.running) standingsProc.running = false
+    if (playerSearchProc.running) playerSearchProc.running = false
+    if (playerStatsProc.running) playerStatsProc.running = false
+    if (clearRecentPlayersProc.running) clearRecentPlayersProc.running = false
     if (saveProc.running) {
       saveProc.payload = ""
       saveProc.stdinEnabled = false
@@ -355,6 +439,32 @@ BarWidget {
   }
 
   Timer {
+    id: playerSearchWatchdog
+    interval: 10000
+    repeat: false
+    onTriggered: {
+      if (playerSearchProc.running) {
+        playerSearchProc.running = false
+        root.searchingPlayers = false
+        root.playerError = strings.t("error.playerSearchFailed")
+      }
+    }
+  }
+
+  Timer {
+    id: playerStatsWatchdog
+    interval: 12000
+    repeat: false
+    onTriggered: {
+      if (playerStatsProc.running) {
+        playerStatsProc.running = false
+        root.loadingPlayer = false
+        root.playerError = strings.t("error.playerStatsFailed")
+      }
+    }
+  }
+
+  Timer {
     id: toastTimer
     interval: 3500
     repeat: false
@@ -381,6 +491,7 @@ BarWidget {
             root.configured = Boolean(d.configured)
             if (Array.isArray(d.teams)) root.followedTeams = d.teams
             if (Array.isArray(d.myServices)) root.myServices = d.myServices
+            if (Array.isArray(d.recentPlayers)) root.recentPlayers = d.recentPlayers
             if (d.logoDir) root.logoDir = String(d.logoDir)
             var readyCount = Number(d.logosReady) || 0
             if (readyCount > 0 && root.logosVersion === 0) root.logosVersion = 1
@@ -509,6 +620,97 @@ BarWidget {
         } catch (e) {}
       }
       root.standingsError = strings.t("standings.empty")
+    }
+  }
+
+  Process {
+    id: playerSearchProc
+    property string buf: ""
+    property string activeQuery: ""
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(chunk) { playerSearchProc.buf += chunk }
+    }
+    onExited: function(code) {
+      playerSearchWatchdog.stop()
+      var raw = playerSearchProc.buf.trim()
+      var finishedQuery = playerSearchProc.activeQuery
+      playerSearchProc.buf = ""
+      if (root.queuedPlayerQuery) {
+        var nextQ = root.queuedPlayerQuery
+        root.queuedPlayerQuery = ""
+        root.runPlayerSearch(nextQ)
+        return
+      }
+      root.searchingPlayers = false
+      if (finishedQuery !== root.playerSearchQuery) return
+      if (raw) {
+        try {
+          var d = JSON.parse(raw)
+          if (code === 0 && d && d.ok) {
+            root.playerSearchResults = Model.toArray(d.results)
+            root.playerError = ""
+            return
+          }
+          if (d && d.error) {
+            root.playerError = Model.truncateText(d.error, 140)
+            return
+          }
+        } catch (e) {}
+      }
+      root.playerError = strings.t("error.playerSearchFailed")
+    }
+  }
+
+  Process {
+    id: playerStatsProc
+    property string buf: ""
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(chunk) { playerStatsProc.buf += chunk }
+    }
+    onExited: function(code) {
+      playerStatsWatchdog.stop()
+      var raw = playerStatsProc.buf.trim()
+      playerStatsProc.buf = ""
+      if (root.queuedPlayerId) {
+        var nid = root.queuedPlayerId
+        var nforce = root.queuedPlayerForce
+        root.queuedPlayerId = ""
+        root.queuedPlayerForce = false
+        root.requestPlayerStats(nid, nforce)
+        return
+      }
+      root.loadingPlayer = false
+      if (raw) {
+        try {
+          var d = JSON.parse(raw)
+          if (code === 0 && d && d.ok) {
+            root.selectedPlayer = d
+            if (Array.isArray(d.recentPlayers)) root.recentPlayers = d.recentPlayers
+            root.playerError = ""
+            return
+          }
+          if (d && d.error) {
+            root.playerError = Model.truncateText(d.error, 140)
+            return
+          }
+        } catch (e) {}
+      }
+      root.playerError = strings.t("error.playerStatsFailed")
+    }
+  }
+
+  Process {
+    id: clearRecentPlayersProc
+    property string buf: ""
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(chunk) { clearRecentPlayersProc.buf += chunk }
+    }
+    onExited: function(code) {
+      clearRecentPlayersProc.buf = ""
+      if (code === 0) root.recentPlayers = []
     }
   }
 
@@ -662,7 +864,7 @@ BarWidget {
     owner: root
     open: root.popupOpen
     focusTarget: panel.defaultFocusTarget
-    contentWidth: popup.fittedContentWidth(Style.space(612))
+    contentWidth: popup.fittedContentWidth(Style.space(648))
     contentHeight: popup.fittedContentHeight(panel.implicitHeight)
 
     NbaPanelContent {
@@ -695,6 +897,14 @@ BarWidget {
       standingsData: root.effectiveStandings
       loadingStandings: root.loadingStandings
       standingsError: root.standingsError
+      playerSearchQuery: root.playerSearchQuery
+      playerSearchResults: root.effectivePlayerResults
+      searchingPlayers: root.searchingPlayers
+      playerDropdownOpen: root.playerDropdownOpen
+      selectedPlayer: root.effectiveSelectedPlayer
+      loadingPlayer: root.loadingPlayer
+      playerError: root.playerError
+      recentPlayers: root.effectiveRecentPlayers
 
       onTabSelected: function(tab) {
         root.activeTab = tab
@@ -710,6 +920,11 @@ BarWidget {
       onOpenWatchRequested: function(u, svcName) { root.openWatchUrl(u, svcName) }
       onGameStatsRequested: function(eid, force) { root.requestGameStats(eid, force) }
       onStandingsRequested: function(force) { root.requestStandings(force) }
+      onPlayerSearchRequested: function(q) { root.runPlayerSearch(q) }
+      onPlayerSearchCleared: root.clearPlayerSearch()
+      onPlayerDropdownClosed: root.playerDropdownOpen = false
+      onPlayerStatsRequested: function(aid, force) { root.requestPlayerStats(aid, force) }
+      onClearRecentPlayersRequested: root.clearRecentPlayers()
     }
   }
 }

@@ -93,6 +93,7 @@ assert.equal(pastOpts[2].url, "https://www.espn.com/nba/boxscore/_/gameId/401910
 assert.equal(ctx.sanitizeWatchUrl("https://tv.youtube.com/"), "https://tv.youtube.com/")
 assert.equal(ctx.sanitizeWatchUrl("https://www.youtube.com/results?search_query=NBA+Heat+vs+Knicks"), "https://www.youtube.com/results?search_query=NBA+Heat+vs+Knicks")
 assert.equal(ctx.sanitizeWatchUrl("https://www.nba.com/game/sac-vs-mia-0022600404?watch"), "https://www.nba.com/game/sac-vs-mia-0022600404?watch")
+assert.equal(ctx.sanitizeWatchUrl("https://www.basketball-reference.com/players/d/doncilu01.html"), "https://www.basketball-reference.com/players/d/doncilu01.html")
 assert.equal(ctx.sanitizeWatchUrl("http://tv.youtube.com/"), "")
 assert.equal(ctx.sanitizeWatchUrl("javascript:alert(1)"), "")
 assert.equal(ctx.sanitizeWatchUrl("file:///etc/passwd"), "")

@@ -70,6 +70,8 @@ var EXTRA_SERVICES = {
 var ALLOWED_WATCH_HOSTS = {
   "www.nba.com": true,
   "nba.com": true,
+  "www.basketball-reference.com": true,
+  "basketball-reference.com": true,
   "tv.youtube.com": true,
   "www.youtube.com": true,
   "www.peacocktv.com": true,
@@ -800,12 +802,12 @@ function buildDemoGameStats(eventId) {
       record: "18-9",
       linescores: ["31", "29", "28", "30"],
       players: [
-        { name: "L. Doncic", pos: "G", starter: true, min: "36", pts: "34", reb: "9", ast: "11", stl: "2", blk: "0", to: "3", fg: "12-23", tp: "5-11", ft: "5-6", pm: "+12" },
-        { name: "L. James", pos: "F", starter: true, min: "35", pts: "26", reb: "8", ast: "9", stl: "1", blk: "1", to: "2", fg: "10-17", tp: "2-5", ft: "4-5", pm: "+9" },
-        { name: "A. Reaves", pos: "G", starter: true, min: "33", pts: "21", reb: "5", ast: "6", stl: "1", blk: "0", to: "1", fg: "7-13", tp: "3-7", ft: "4-4", pm: "+11" },
-        { name: "R. Hachimura", pos: "F", starter: true, min: "30", pts: "15", reb: "6", ast: "1", stl: "0", blk: "1", to: "1", fg: "6-11", tp: "2-4", ft: "1-2", pm: "+6" },
-        { name: "J. Hayes", pos: "C", starter: true, min: "24", pts: "10", reb: "9", ast: "2", stl: "1", blk: "2", to: "1", fg: "5-6", tp: "0-0", ft: "0-0", pm: "+8" },
-        { name: "D. Finney-Smith", pos: "F", starter: false, min: "25", pts: "9", reb: "5", ast: "2", stl: "2", blk: "1", to: "0", fg: "3-7", tp: "3-6", ft: "0-0", pm: "+4" }
+        { name: "L. Doncic", pos: "G", starter: true, min: "36", pts: "34", reb: "9", ast: "11", stl: "2", blk: "0", to: "3", fg: "12-23", tp: "5-11", ft: "5-6", pm: "+12", brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html" },
+        { name: "L. James", pos: "F", starter: true, min: "35", pts: "26", reb: "8", ast: "9", stl: "1", blk: "1", to: "2", fg: "10-17", tp: "2-5", ft: "4-5", pm: "+9", brefUrl: "https://www.basketball-reference.com/players/j/jamesle01.html" },
+        { name: "A. Reaves", pos: "G", starter: true, min: "33", pts: "21", reb: "5", ast: "6", stl: "1", blk: "0", to: "1", fg: "7-13", tp: "3-7", ft: "4-4", pm: "+11", brefUrl: "https://www.basketball-reference.com/players/r/reaveau01.html" },
+        { name: "R. Hachimura", pos: "F", starter: true, min: "30", pts: "15", reb: "6", ast: "1", stl: "0", blk: "1", to: "1", fg: "6-11", tp: "2-4", ft: "1-2", pm: "+6", brefUrl: "https://www.basketball-reference.com/players/h/hachiru01.html" },
+        { name: "J. Hayes", pos: "C", starter: true, min: "24", pts: "10", reb: "9", ast: "2", stl: "1", blk: "2", to: "1", fg: "5-6", tp: "0-0", ft: "0-0", pm: "+8", brefUrl: "https://www.basketball-reference.com/players/h/hayesja02.html" },
+        { name: "D. Finney-Smith", pos: "F", starter: false, min: "25", pts: "9", reb: "5", ast: "2", stl: "2", blk: "1", to: "0", fg: "3-7", tp: "3-6", ft: "0-0", pm: "+4", brefUrl: "https://www.basketball-reference.com/players/f/finnedo01.html" }
       ],
       dnpNames: ["J. Vanderbilt"],
       leaders: []
@@ -873,6 +875,65 @@ function buildDemoStandings() {
       { seed: 13, abbr: "NOP", name: "Pelicans", w: 9, l: 19, pct: ".321", gb: "13.5", l10: "3-7", streak: "L3", diff: "-5.8" },
       { seed: 14, abbr: "UTA", name: "Jazz", w: 7, l: 21, pct: ".250", gb: "15.5", l10: "2-8", streak: "L4", diff: "-7.9" },
       { seed: 15, abbr: "SAC", name: "Kings", w: 4, l: 22, pct: ".154", gb: "17.5", l10: "2-8", streak: "W1", diff: "-11.3" }
+    ]
+  }
+}
+
+function buildDemoPlayerState() {
+  return {
+    query: "Luka Doncic",
+    results: [
+      { id: "3945274", name: "Luka Doncic", team: "LAL", pos: "G", jersey: "77", brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html" },
+      { id: "5104157", name: "Victor Wembanyama", team: "SAS", pos: "F", jersey: "1", brefUrl: "https://www.basketball-reference.com/players/w/wembavi01.html" }
+    ],
+    selected: {
+      ok: true,
+      id: "3945274",
+      name: "Luka Doncic",
+      team: "LAL",
+      teamName: "Lakers",
+      pos: "G",
+      jersey: "77",
+      height: "6' 8\"",
+      weight: "230 lbs",
+      age: 27,
+      active: true,
+      brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html",
+      season: {
+        label: "Regular Season",
+        gp: "23",
+        min: "36.4",
+        pts: "36.4",
+        reb: "6.7",
+        ast: "7.8",
+        stl: "1.8",
+        blk: "0.5",
+        to: "5.0",
+        pf: "3.1",
+        fgPct: "45.7",
+        tpPct: "36.1",
+        ftPct: "85.7"
+      },
+      career: {
+        label: "Career",
+        gp: "537",
+        min: "35.1",
+        pts: "29.5",
+        reb: "8.4",
+        ast: "8.2",
+        stl: "1.3",
+        blk: "0.5",
+        to: "4.0",
+        pf: "2.3",
+        fgPct: "46.8",
+        tpPct: "35.3",
+        ftPct: "76.0"
+      }
+    },
+    recent: [
+      { id: "3945274", name: "Luka Doncic", team: "LAL", pos: "G", jersey: "77", min: "36.4", pts: "36.4", reb: "6.7", ast: "7.8", brefUrl: "https://www.basketball-reference.com/players/d/doncilu01.html" },
+      { id: "5104157", name: "Victor Wembanyama", team: "SAS", pos: "F", jersey: "1", min: "31.7", pts: "31.9", reb: "12.5", ast: "3.1", brefUrl: "https://www.basketball-reference.com/players/w/wembavi01.html" },
+      { id: "3112335", name: "Nikola Jokic", team: "DEN", pos: "C", jersey: "15", min: "36.4", pts: "24.0", reb: "10.2", ast: "8.7", brefUrl: "https://www.basketball-reference.com/players/j/jokicni01.html" }
     ]
   }
 }

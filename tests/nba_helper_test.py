@@ -533,6 +533,83 @@ class NbaHelperTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_player_search_season_stats_and_bref_resolution(self) -> None:
+        # Reject invalid athlete IDs before any network/disk call
+        for bad in ("", "abc", "../etc/passwd", "1234567890123"):
+            with self.assertRaises(ValueError):
+                nba_helper.fetch_player_stats(bad)
+
+        csv_sample = "\n".join([
+            "davisan01,Antonio Davis,1994-2006,0,,,,,1000",
+            "davisan02,Anthony Davis,2013-2027,1,,,,,20000",
+            "butleji01,Jimmy Butler,2012-2026,1,,,,,15000",
+            "doncilu01,Luka Dončić,2019-2027,1,,,,,12000",
+            "willija06,Jalen Williams,2023-2027,1,,,,,5000",
+        ])
+        bref_idx = nba_helper.parse_bref_csv(csv_sample)
+        self.assertEqual(
+            nba_helper.resolve_bref_url("Anthony Davis", bref_idx),
+            "https://www.basketball-reference.com/players/d/davisan02.html",
+        )
+        self.assertEqual(
+            nba_helper.resolve_bref_url("Jimmy Butler III", bref_idx),
+            "https://www.basketball-reference.com/players/b/butleji01.html",
+        )
+        self.assertEqual(
+            nba_helper.resolve_bref_url("Luka Doncic", bref_idx),
+            "https://www.basketball-reference.com/players/d/doncilu01.html",
+        )
+        self.assertTrue(
+            nba_helper.resolve_bref_url("Unknown Rookie", bref_idx).startswith(
+                "https://www.basketball-reference.com/search/search.fcgi?search="
+            )
+        )
+
+        search_res = nba_helper.parse_player_search({
+            "items": [
+                {
+                    "id": "3945274",
+                    "displayName": "Luka Doncic",
+                    "jersey": "77",
+                    "position": {"abbreviation": "G"},
+                    "teamRelationships": [{"core": {"abbreviation": "LAL"}}],
+                }
+            ]
+        }, bref_idx)
+        self.assertEqual(len(search_res), 1)
+        self.assertEqual(search_res[0]["team"], "LAL")
+        self.assertEqual(search_res[0]["brefUrl"], "https://www.basketball-reference.com/players/d/doncilu01.html")
+
+        prof = nba_helper.parse_player_profile(
+            "3945274",
+            {
+                "athlete": {
+                    "displayName": "Luka Doncic",
+                    "jersey": "77",
+                    "position": {"abbreviation": "G"},
+                    "displayHeight": "6' 8\"",
+                    "displayWeight": "230 lbs",
+                    "age": 27,
+                    "active": True,
+                    "team": {"abbreviation": "LAL", "shortDisplayName": "Lakers"},
+                }
+            },
+            {
+                "statistics": {
+                    "labels": ["GP", "MIN", "FG%", "3P%", "FT%", "REB", "AST", "BLK", "STL", "PF", "TO", "PTS"],
+                    "splits": [
+                        {"displayName": "Regular Season", "stats": ["23", "36.4", "45.7", "36.1", "85.7", "6.7", "7.8", "0.5", "1.8", "3.1", "5.0", "36.4"]},
+                        {"displayName": "Career", "stats": ["537", "35.1", "46.8", "35.3", "76.0", "8.4", "8.2", "0.5", "1.3", "2.3", "4.0", "29.5"]},
+                    ],
+                }
+            },
+            bref_idx,
+        )
+        self.assertEqual(prof["season"]["min"], "36.4")
+        self.assertEqual(prof["season"]["pts"], "36.4")
+        self.assertEqual(prof["career"]["min"], "35.1")
+        self.assertEqual(prof["brefUrl"], "https://www.basketball-reference.com/players/d/doncilu01.html")
+
 
 if __name__ == "__main__":
     unittest.main()

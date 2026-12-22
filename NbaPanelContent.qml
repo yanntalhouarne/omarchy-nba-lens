@@ -49,6 +49,15 @@ Item {
   property bool loadingStandings: false
   property string standingsError: ""
   property string standingsConf: "East"
+  // Player lookup state (Tab 5: Players).
+  property string playerSearchQuery: ""
+  property var playerSearchResults: []
+  property bool searchingPlayers: false
+  property bool playerDropdownOpen: false
+  property var selectedPlayer: null
+  property bool loadingPlayer: false
+  property string playerError: ""
+  property var recentPlayers: []
   // Per-game score reveal map when spoilerFree is active.
   property var revealedIds: ({})
   // Draft state inside Teams & Services setup drawer.
@@ -66,8 +75,13 @@ Item {
   signal openWatchRequested(string url, string serviceName)
   signal gameStatsRequested(string eventId, bool force)
   signal standingsRequested(bool force)
+  signal playerSearchRequested(string query)
+  signal playerSearchCleared()
+  signal playerDropdownClosed()
+  signal playerStatsRequested(string athleteId, bool force)
+  signal clearRecentPlayersRequested()
 
-  implicitWidth: Style.space(612)
+  implicitWidth: Style.space(648)
   implicitHeight: mainCol.implicitHeight
   readonly property alias defaultFocusTarget: keySink
 
@@ -192,8 +206,9 @@ Item {
 
   Item {
     id: keySink
-    focus: popup.open
+    focus: popup.open && popup.activeTab !== "players"
     Keys.onPressed: function(event) {
+      if (playerSearchView.searchFocused) return
       if (event.key === Qt.Key_Escape) {
         if (popup.configured && popup.setupOpen) {
           popup.setupToggled()
@@ -211,6 +226,8 @@ Item {
         popup.tabSelected("league"); event.accepted = true
       } else if (event.key === Qt.Key_4) {
         popup.tabSelected("standings"); event.accepted = true
+      } else if (event.key === Qt.Key_5) {
+        popup.tabSelected("players"); event.accepted = true
       } else if (event.key === Qt.Key_R && !(event.modifiers & Qt.ControlModifier)) {
         popup.refreshRequested(); event.accepted = true
       } else if (event.key === Qt.Key_H && !(event.modifiers & Qt.ControlModifier)) {
@@ -826,6 +843,7 @@ Item {
             cardBg: popup.cardBg
             cardBorder: popup.cardBorder
             onRetryRequested: popup.gameStatsRequested(gCard.espnEventId, true)
+            onOpenWebRequested: function(u, lbl) { popup.openWatchRequested(u, lbl) }
           }
         }
       }
@@ -914,14 +932,15 @@ Item {
               { id: "games", glyph: "󰠆", label: strings.t("tab.games") },
               { id: "results", glyph: "󰋚", label: strings.t("tab.results") },
               { id: "league", glyph: "󰖟", label: strings.t("tab.league") },
-              { id: "standings", glyph: "󰔸", label: strings.t("tab.standings") }
+              { id: "standings", glyph: "󰔸", label: strings.t("tab.standings") },
+              { id: "players", glyph: "󰘱", label: strings.t("tab.players") }
             ]
             delegate: Rectangle {
               required property var modelData
               readonly property bool active: !popup.showSetupDrawer && popup.activeTab === modelData.id
               radius: Math.max(2, popup._cardRadius() - 2)
               color: active ? Qt.rgba(popup.accent.r, popup.accent.g, popup.accent.b, 0.22) : "transparent"
-              implicitWidth: tabLblRow.implicitWidth + Style.space(9)
+              implicitWidth: tabLblRow.implicitWidth + Style.space(7)
               implicitHeight: Style.space(22)
 
               Row {
@@ -991,10 +1010,13 @@ Item {
         horizontalPadding: Style.space(6)
         verticalPadding: Style.space(3)
         tooltipText: Model.neutralizeMarkup(strings.t("action.refresh"))
-        foreground: (popup.loadingSnapshot || popup.loadingStandings) ? popup.accent : popup.muted
+        foreground: (popup.loadingSnapshot || popup.loadingStandings || popup.loadingPlayer) ? popup.accent : popup.muted
         accent: popup.accent
         onClicked: {
           if (popup.activeTab === "standings") popup.standingsRequested(true)
+          else if (popup.activeTab === "players") {
+            if (popup.selectedPlayer && popup.selectedPlayer.id) popup.playerStatsRequested(String(popup.selectedPlayer.id), true)
+          }
           else popup.refreshRequested()
         }
       }
@@ -1568,6 +1590,39 @@ Item {
       cardBorder: popup.cardBorder
       onConferenceChanged: popup.standingsConf = conference
       onRetryRequested: popup.standingsRequested(true)
+    }
+
+    // ==================== TAB 5: PLAYER SEASON AVERAGES LOOKUP ====================
+    PlayerSearchView {
+      id: playerSearchView
+      visible: !popup.showSetupDrawer && popup.activeTab === "players"
+      active: popup.open && !popup.showSetupDrawer && popup.activeTab === "players"
+      width: parent.width
+      strings: popup.strings
+      searchQuery: popup.playerSearchQuery
+      searchResults: popup.playerSearchResults
+      searching: popup.searchingPlayers
+      dropdownOpen: popup.playerDropdownOpen
+      selectedPlayer: popup.selectedPlayer
+      loadingPlayer: popup.loadingPlayer
+      playerError: popup.playerError
+      recentPlayers: popup.recentPlayers
+      logoDir: popup.logoDir
+      logosVersion: popup.logosVersion
+      fg: popup.fg
+      muted: popup.muted
+      accent: popup.accent
+      okCol: popup.okCol
+      warnCol: popup.warnCol
+      critCol: popup.critCol
+      cardBg: popup.cardBg
+      cardBorder: popup.cardBorder
+      onSearchRequested: function(q) { popup.playerSearchRequested(q) }
+      onSearchCleared: popup.playerSearchCleared()
+      onDropdownClosed: popup.playerDropdownClosed()
+      onPlayerRequested: function(aid, force) { popup.playerStatsRequested(aid, force) }
+      onClearRecentRequested: popup.clearRecentPlayersRequested()
+      onOpenWebRequested: function(u, lbl) { popup.openWatchRequested(u, lbl) }
     }
   }
 }

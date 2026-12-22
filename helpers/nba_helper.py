@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import csv
 import datetime
 import http.client
+import io
 import json
 import os
 import re
@@ -27,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,11 +37,16 @@ import zlib
 from typing import Any
 
 ESPN_HOST = "site.api.espn.com"
+ESPN_WEB_HOST = "site.web.api.espn.com"
 ESPN_BASE = f"https://{ESPN_HOST}/apis/site/v2/sports/basketball/nba"
 ESPN_STANDINGS_URL = f"https://{ESPN_HOST}/apis/v2/sports/basketball/nba/standings"
+ESPN_PLAYER_SEARCH_URL = f"https://{ESPN_WEB_HOST}/apis/common/v3/search"
+ESPN_ATHLETE_BASE = f"https://{ESPN_WEB_HOST}/apis/common/v3/sports/basketball/nba/athletes"
 NBA_CDN_HOST = "cdn.nba.com"
 NBA_SCHEDULE_URL = f"https://{NBA_CDN_HOST}/static/json/staticData/scheduleLeagueV2_1.json"
 LOGO_CDN_HOST = "a.espncdn.com"
+BREF_HOST = "www.basketball-reference.com"
+BREF_INDEX_URL = f"https://{BREF_HOST}/short/inc/players_search_list.csv"
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_DECOMPRESSED_BYTES = 12 * 1024 * 1024
@@ -52,9 +60,14 @@ NBA_INDEX_CACHE_TTL_SEC = 600
 STATS_LIVE_CACHE_TTL_SEC = 25
 STATS_POST_CACHE_TTL_SEC = 3600
 STANDINGS_CACHE_TTL_SEC = 300
+BREF_CACHE_TTL_SEC = 7 * 86400
+PLAYER_STATS_CACHE_TTL_SEC = 1800
 REQUEST_TIMEOUT_SEC = 8.0
 WALL_DEADLINE_SEC = 12.0
 LOGO_BATCH_DEADLINE_SEC = 18.0
+
+_ATHLETE_ID_RE = re.compile(r"^[0-9]{1,10}$")
+_BREF_ID_RE = re.compile(r"^[a-z]{2,10}[0-9]{2}$")
 
 TEAM_ESPN_IDS: dict[str, int] = {
     "ATL": 1,  "BOS": 2,  "BKN": 17, "CHA": 30, "CHI": 4,
@@ -1048,7 +1061,7 @@ def _parse_int_safe(val: Any) -> int:
         return 0
 
 
-def parse_game_summary(event_id: str, raw: dict[str, Any]) -> dict[str, Any]:
+def parse_game_summary(event_id: str, raw: dict[str, Any], bref_index: dict[str, Any] | None = None) -> dict[str, Any]:
     header = raw.get("header") if isinstance(raw.get("header"), dict) else {}
     comps = header.get("competitions") or []
     comp = comps[0] if comps and isinstance(comps[0], dict) else {}
@@ -1134,9 +1147,12 @@ def parse_game_summary(event_id: str, raw: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(ath, dict):
                 continue
             info = ath.get("athlete") if isinstance(ath.get("athlete"), dict) else {}
-            name = _trunc(info.get("shortName") or info.get("displayName") or "", 24)
+            full_name = _trunc(info.get("displayName") or info.get("shortName") or "", 40)
+            name = _trunc(info.get("shortName") or full_name, 24)
             if not name:
                 continue
+            aid_str = str(info.get("id") or "").strip()
+            aid_clean = aid_str if _ATHLETE_ID_RE.fullmatch(aid_str) else ""
             pos = _trunc((info.get("position") or {}).get("abbreviation") or "", 4)
             jersey = _trunc(info.get("jersey") or "", 4)
             starter = bool(ath.get("starter"))
@@ -1146,7 +1162,10 @@ def parse_game_summary(event_id: str, raw: dict[str, Any]) -> dict[str, Any]:
                 dnp_names.append(name)
                 continue
             active_players.append({
+                "id": aid_clean,
                 "name": name,
+                "fullName": full_name or name,
+                "brefUrl": resolve_bref_url(full_name or name, bref_index),
                 "pos": pos,
                 "jersey": jersey,
                 "starter": starter,
@@ -1202,13 +1221,19 @@ def parse_game_summary(event_id: str, raw: dict[str, Any]) -> dict[str, Any]:
                 continue
             top = entries[0]
             info = top.get("athlete") if isinstance(top.get("athlete"), dict) else {}
-            pname = _trunc(info.get("shortName") or info.get("displayName") or "", 24)
+            full_name = _trunc(info.get("displayName") or info.get("shortName") or "", 40)
+            pname = _trunc(info.get("shortName") or full_name, 24)
+            aid_str = str(info.get("id") or "").strip()
+            aid_clean = aid_str if _ATHLETE_ID_RE.fullmatch(aid_str) else ""
             pos = _trunc((info.get("position") or {}).get("abbreviation") or "", 4)
             val = _trunc(top.get("displayValue") or (top.get("mainStat") or {}).get("value") or "", 12)
             if pname and val:
                 leaders_out.append({
+                    "id": aid_clean,
                     "category": short_cat,
                     "name": pname,
+                    "fullName": full_name or pname,
+                    "brefUrl": resolve_bref_url(full_name or pname, bref_index),
                     "pos": pos,
                     "value": val,
                 })
@@ -1370,7 +1395,8 @@ def fetch_game_stats(
             pass
 
     data = fetch_espn_json(f"{base_url}/summary?event={eid}", allow_test_host=allow_test_host, ssl_ctx=ssl_ctx)
-    parsed = parse_game_summary(eid, data)
+    bref_idx = _load_bref_index(force=False, allow_network=False)
+    parsed = parse_game_summary(eid, data, bref_index=bref_idx)
     try:
         _write_private_atomic(cache_path, json.dumps(parsed).encode("utf-8"))
     except OSError:
@@ -1499,6 +1525,409 @@ def fetch_standings(
     return parsed
 
 
+# ==================== PLAYER SEARCH, SEASON STATS & BASKETBALL-REFERENCE ====================
+
+
+def _fold_player_name(name: str, *, strip_suffix: bool = False) -> str:
+    s = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode("ascii").lower()
+    if strip_suffix:
+        s = re.sub(r"\b(?:jr|sr|ii|iii|iv|v)\b\.?", "", s)
+    return "".join(ch for ch in s if ch.isalnum())
+
+
+def parse_bref_csv(csv_text: str) -> dict[str, dict[str, str]]:
+    """Parse Basketball-Reference players_search_list.csv into exact & suffix-stripped lookup maps."""
+    exact_cand: dict[str, tuple[int, str, str]] = {}
+    nosuf_cand: dict[str, tuple[int, str, str]] = {}
+    for row in csv.reader(io.StringIO(csv_text)):
+        if len(row) < 4:
+            continue
+        bid = row[0].strip().lower()
+        name = row[1].strip()
+        years = row[2].strip()
+        active = 1 if row[3].strip() == "1" else 0
+        if not name or not _BREF_ID_RE.fullmatch(bid):
+            continue
+        score = (active, years, bid)
+        k_exact = _fold_player_name(name, strip_suffix=False)
+        if k_exact:
+            prev = exact_cand.get(k_exact)
+            if prev is None or score > prev:
+                exact_cand[k_exact] = score
+        k_nosuf = _fold_player_name(name, strip_suffix=True)
+        if k_nosuf:
+            prev = nosuf_cand.get(k_nosuf)
+            if prev is None or score > prev:
+                nosuf_cand[k_nosuf] = score
+    return {
+        "exact": {k: v[2] for k, v in exact_cand.items()},
+        "nosuf": {k: v[2] for k, v in nosuf_cand.items()},
+    }
+
+
+def _load_bref_index(
+    *,
+    force: bool = False,
+    allow_network: bool = True,
+    bref_url: str = BREF_INDEX_URL,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> dict[str, dict[str, str]]:
+    cache_path = os.path.join(_cache_dir(), "bref_players.json")
+    if not force:
+        try:
+            st = os.lstat(cache_path)
+            if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid():
+                age = time.time() - st.st_mtime
+                if age < BREF_CACHE_TTL_SEC or not allow_network:
+                    raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
+                    if raw:
+                        obj = json.loads(raw.decode("utf-8"))
+                        if isinstance(obj, dict) and isinstance(obj.get("exact"), dict):
+                            return obj
+        except Exception:
+            pass
+    if not allow_network:
+        return {"exact": {}, "nosuf": {}}
+    try:
+        raw, resp_headers = _fetch_https_bytes(
+            bref_url,
+            allow_test_host or BREF_HOST,
+            max_bytes=MAX_RESPONSE_BYTES,
+            extra_headers={"Accept": "text/csv,*/*", "Accept-Encoding": "gzip"},
+            ssl_ctx=ssl_ctx,
+        )
+        if resp_headers.get("content-encoding", "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
+            raw = _safe_decompress_gzip(raw)
+        idx = parse_bref_csv(raw.decode("utf-8", errors="ignore"))
+        if idx["exact"]:
+            try:
+                _write_private_atomic(cache_path, json.dumps(idx).encode("utf-8"))
+            except OSError:
+                pass
+        return idx
+    except Exception:
+        # Fallback to stale local cache if Basketball-Reference is momentarily unreachable.
+        raw = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
+        if raw:
+            try:
+                obj = json.loads(raw.decode("utf-8"))
+                if isinstance(obj, dict) and isinstance(obj.get("exact"), dict):
+                    return obj
+            except Exception:
+                pass
+        return {"exact": {}, "nosuf": {}}
+
+
+def resolve_bref_url(full_name: str, bref_index: dict[str, Any] | None = None) -> str:
+    clean = _trunc(full_name, 48)
+    if not clean:
+        return f"https://{BREF_HOST}/"
+    if isinstance(bref_index, dict):
+        exact = bref_index.get("exact") or {}
+        nosuf = bref_index.get("nosuf") or {}
+        bid = exact.get(_fold_player_name(clean, strip_suffix=False)) or nosuf.get(_fold_player_name(clean, strip_suffix=True)) or ""
+        if isinstance(bid, str) and _BREF_ID_RE.fullmatch(bid):
+            return f"https://{BREF_HOST}/players/{bid[0]}/{bid}.html"
+    return f"https://{BREF_HOST}/search/search.fcgi?search={urllib.parse.quote_plus(clean)}"
+
+
+def _recent_players_path() -> str:
+    return os.path.join(_cache_dir(), "recent_players.json")
+
+
+def load_recent_players() -> list[dict[str, Any]]:
+    raw = _open_private_read(_recent_players_path(), MAX_CONFIG_BYTES)
+    if not raw:
+        return []
+    try:
+        arr = json.loads(raw.decode("utf-8"))
+        if isinstance(arr, list):
+            return [x for x in arr if isinstance(x, dict) and _ATHLETE_ID_RE.fullmatch(str(x.get("id") or ""))][:8]
+    except Exception:
+        pass
+    return []
+
+
+def record_recent_player(profile: dict[str, Any], limit: int = 6) -> list[dict[str, Any]]:
+    aid = str(profile.get("id") or "")
+    if not _ATHLETE_ID_RE.fullmatch(aid):
+        return load_recent_players()
+    seas = profile.get("season") if isinstance(profile.get("season"), dict) else {}
+    car = profile.get("career") if isinstance(profile.get("career"), dict) else {}
+    src = seas if seas.get("gp") else car
+    compact = {
+        "id": aid,
+        "name": _trunc(profile.get("name") or "", 40),
+        "team": _norm_code(profile.get("team")) or _trunc(profile.get("team") or "", 6).upper(),
+        "pos": _trunc(profile.get("pos") or "", 4),
+        "jersey": _trunc(profile.get("jersey") or "", 4),
+        "min": _trunc(src.get("min") or "-", 8),
+        "pts": _trunc(src.get("pts") or "-", 8),
+        "reb": _trunc(src.get("reb") or "-", 8),
+        "ast": _trunc(src.get("ast") or "-", 8),
+        "brefUrl": _trunc(profile.get("brefUrl") or "", 160),
+    }
+    prev = [x for x in load_recent_players() if str(x.get("id") or "") != aid]
+    updated = [compact] + prev[: max(0, limit - 1)]
+    try:
+        _write_private_atomic(_recent_players_path(), json.dumps(updated).encode("utf-8"))
+    except OSError:
+        pass
+    return updated
+
+
+def clear_recent_players() -> None:
+    try:
+        _write_private_atomic(_recent_players_path(), b"[]\n")
+    except OSError:
+        pass
+
+
+def parse_player_search(raw: dict[str, Any], bref_index: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for it in raw.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        aid = str(it.get("id") or "").strip()
+        if not _ATHLETE_ID_RE.fullmatch(aid) or aid in seen:
+            continue
+        name = _trunc(it.get("displayName") or it.get("name") or "", 40)
+        if not name:
+            continue
+        team_abbr = ""
+        rels = it.get("teamRelationships") or []
+        if isinstance(rels, list) and rels and isinstance(rels[0], dict):
+            core = rels[0].get("core") if isinstance(rels[0].get("core"), dict) else {}
+            team_abbr = _norm_code(core.get("abbreviation")) or _trunc(core.get("abbreviation") or "", 6).upper()
+        if not team_abbr and isinstance(it.get("team"), dict):
+            team_abbr = _norm_code(it["team"].get("abbreviation")) or _trunc(it["team"].get("abbreviation") or "", 6).upper()
+        pos_obj = it.get("position")
+        pos = _trunc((pos_obj.get("abbreviation") if isinstance(pos_obj, dict) else pos_obj) or "", 4)
+        jersey = _trunc(it.get("jersey") or "", 4)
+        seen.add(aid)
+        out.append({
+            "id": aid,
+            "name": name,
+            "team": team_abbr,
+            "pos": pos,
+            "jersey": jersey,
+            "brefUrl": resolve_bref_url(name, bref_index),
+        })
+        if len(out) >= 8:
+            break
+    return out
+
+
+def search_players(
+    query: str,
+    *,
+    search_url: str = ESPN_PLAYER_SEARCH_URL,
+    bref_url: str = BREF_INDEX_URL,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> dict[str, Any]:
+    q = " ".join(str(query or "").split())[:48]
+    if len(q) < 2:
+        return {"ok": True, "query": q, "results": []}
+    qs = urllib.parse.urlencode({
+        "query": q,
+        "limit": "8",
+        "type": "player",
+        "sport": "basketball",
+        "league": "nba",
+    })
+    url = f"{search_url}?{qs}"
+    deadline = time.monotonic() + WALL_DEADLINE_SEC
+
+    def _fetch_search() -> dict[str, Any]:
+        raw, _ = _fetch_https_bytes(
+            url,
+            allow_test_host or ESPN_WEB_HOST,
+            max_bytes=MAX_RESPONSE_BYTES,
+            extra_headers={"Accept": "application/json"},
+            ssl_ctx=ssl_ctx,
+            wall_deadline=deadline,
+        )
+        obj = json.loads(raw.decode("utf-8"))
+        return obj if isinstance(obj, dict) else {}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_search = pool.submit(_fetch_search)
+        f_bref = pool.submit(
+            _load_bref_index,
+            force=False,
+            allow_network=True,
+            bref_url=bref_url,
+            allow_test_host=allow_test_host,
+            ssl_ctx=ssl_ctx,
+        )
+        raw_search = f_search.result()
+        bref_idx = f_bref.result()
+
+    return {
+        "ok": True,
+        "query": q,
+        "results": parse_player_search(raw_search, bref_idx),
+    }
+
+
+def parse_player_profile(
+    athlete_id: str,
+    bio_raw: dict[str, Any],
+    overview_raw: dict[str, Any],
+    bref_index: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    ath = bio_raw.get("athlete") if isinstance(bio_raw.get("athlete"), dict) else {}
+    name = _trunc(ath.get("displayName") or ath.get("fullName") or "", 40)
+    tm = ath.get("team") if isinstance(ath.get("team"), dict) else {}
+    team_abbr = _norm_code(tm.get("abbreviation")) or _trunc(tm.get("abbreviation") or "", 6).upper()
+    team_name = _trunc(tm.get("shortDisplayName") or tm.get("name") or team_abbr, 24)
+    pos = _trunc((ath.get("position") or {}).get("abbreviation") or "", 4)
+    jersey = _trunc(ath.get("jersey") or "", 4)
+    height = _trunc(ath.get("displayHeight") or "", 12)
+    weight = _trunc(ath.get("displayWeight") or "", 12)
+    age = _parse_int_safe(ath.get("age")) if ath.get("age") is not None else 0
+    active = bool(ath.get("active", True))
+
+    stats_block = overview_raw.get("statistics") if isinstance(overview_raw.get("statistics"), dict) else {}
+    labels = [str(lb or "").strip().upper() for lb in (stats_block.get("labels") or [])]
+    idx_map = {lb: i for i, lb in enumerate(labels)}
+
+    def parse_split(sp: dict[str, Any] | None) -> dict[str, str]:
+        if not isinstance(sp, dict):
+            return {}
+        vals = sp.get("stats") if isinstance(sp.get("stats"), list) else []
+        if not vals:
+            return {}
+
+        def get_col(key: str) -> str:
+            i = idx_map.get(key)
+            if i is None or i >= len(vals):
+                return "-"
+            v = _trunc(vals[i], 10)
+            return v if v else "-"
+
+        return {
+            "label": _trunc(sp.get("displayName") or "Regular Season", 24),
+            "gp": get_col("GP"),
+            "min": get_col("MIN"),
+            "pts": get_col("PTS"),
+            "reb": get_col("REB"),
+            "ast": get_col("AST"),
+            "stl": get_col("STL"),
+            "blk": get_col("BLK"),
+            "to": get_col("TO"),
+            "pf": get_col("PF"),
+            "fgPct": get_col("FG%"),
+            "tpPct": get_col("3P%"),
+            "ftPct": get_col("FT%"),
+        }
+
+    season_stats: dict[str, str] = {}
+    career_stats: dict[str, str] = {}
+    for sp in stats_block.get("splits") or []:
+        if not isinstance(sp, dict):
+            continue
+        sp_name = str(sp.get("displayName") or "").lower()
+        if "career" in sp_name and not career_stats:
+            career_stats = parse_split(sp)
+        elif not season_stats:
+            season_stats = parse_split(sp)
+
+    return {
+        "ok": True,
+        "id": athlete_id,
+        "name": name,
+        "team": team_abbr,
+        "teamName": team_name,
+        "pos": pos,
+        "jersey": jersey,
+        "height": height,
+        "weight": weight,
+        "age": age,
+        "active": active,
+        "brefUrl": resolve_bref_url(name, bref_index),
+        "season": season_stats,
+        "career": career_stats,
+    }
+
+
+def fetch_player_stats(
+    athlete_id: str,
+    *,
+    force: bool = False,
+    athlete_base: str = ESPN_ATHLETE_BASE,
+    bref_url: str = BREF_INDEX_URL,
+    allow_test_host: str | None = None,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> dict[str, Any]:
+    aid = str(athlete_id or "").strip()
+    if not _ATHLETE_ID_RE.fullmatch(aid):
+        raise ValueError("Invalid ESPN athlete ID")
+
+    cache_path = os.path.join(_cache_dir(), f"player_{aid}.json")
+    if not force:
+        try:
+            st = os.lstat(cache_path)
+            if (
+                stat.S_ISREG(st.st_mode)
+                and st.st_uid == os.getuid()
+                and (time.time() - st.st_mtime) < PLAYER_STATS_CACHE_TTL_SEC
+            ):
+                raw_c = _open_private_read(cache_path, MAX_RESPONSE_BYTES)
+                if raw_c:
+                    cached = json.loads(raw_c.decode("utf-8"))
+                    if isinstance(cached, dict) and cached.get("ok") and cached.get("name"):
+                        cached["recentPlayers"] = record_recent_player(cached)
+                        return cached
+        except Exception:
+            pass
+
+    deadline = time.monotonic() + WALL_DEADLINE_SEC
+    base = athlete_base.rstrip("/")
+    host = allow_test_host or ESPN_WEB_HOST
+
+    def _get_json(url: str) -> dict[str, Any]:
+        raw, _ = _fetch_https_bytes(
+            url,
+            host,
+            max_bytes=MAX_RESPONSE_BYTES,
+            extra_headers={"Accept": "application/json"},
+            ssl_ctx=ssl_ctx,
+            wall_deadline=deadline,
+        )
+        obj = json.loads(raw.decode("utf-8"))
+        return obj if isinstance(obj, dict) else {}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_bio = pool.submit(_get_json, f"{base}/{aid}")
+        f_ov = pool.submit(_get_json, f"{base}/{aid}/overview")
+        f_bref = pool.submit(
+            _load_bref_index,
+            force=False,
+            allow_network=True,
+            bref_url=bref_url,
+            allow_test_host=allow_test_host,
+            ssl_ctx=ssl_ctx,
+        )
+        bio = f_bio.result()
+        ov = f_ov.result()
+        bref_idx = f_bref.result()
+
+    profile = parse_player_profile(aid, bio, ov, bref_idx)
+    if not profile["name"]:
+        raise ValueError("Could not load player profile right now")
+
+    try:
+        _write_private_atomic(cache_path, json.dumps(profile).encode("utf-8"))
+    except OSError:
+        pass
+    profile["recentPlayers"] = record_recent_player(profile)
+    return profile
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NBALens NBA helper")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1512,6 +1941,12 @@ def main(argv: list[str] | None = None) -> int:
     stats_p.add_argument("--force", action="store_true")
     stand_p = sub.add_parser("standings")
     stand_p.add_argument("--force", action="store_true")
+    psearch_p = sub.add_parser("player-search")
+    psearch_p.add_argument("query")
+    pstats_p = sub.add_parser("player-stats")
+    pstats_p.add_argument("athlete_id")
+    pstats_p.add_argument("--force", action="store_true")
+    sub.add_parser("clear-recent-players")
 
     args = parser.parse_args(argv)
     try:
@@ -1525,6 +1960,7 @@ def main(argv: list[str] | None = None) -> int:
                 "myServices": cfg["myServices"],
                 "logoDir": ldir,
                 "logosReady": ready,
+                "recentPlayers": load_recent_players(),
             }))
             return 0
 
@@ -1570,6 +2006,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "standings":
             res = fetch_standings(force=bool(args.force))
             print(json.dumps(res))
+            return 0
+
+        if args.cmd == "player-search":
+            print(json.dumps(search_players(args.query)))
+            return 0
+
+        if args.cmd == "player-stats":
+            print(json.dumps(fetch_player_stats(args.athlete_id, force=bool(args.force))))
+            return 0
+
+        if args.cmd == "clear-recent-players":
+            clear_recent_players()
+            print(json.dumps({"ok": True, "recentPlayers": []}))
             return 0
     except Exception as exc:
         print(json.dumps({"ok": False, "error": _trunc(str(exc), 140)}))

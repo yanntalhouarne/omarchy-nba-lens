@@ -26,6 +26,7 @@ Item {
   property color cardBorder: Qt.rgba(1, 1, 1, 0.11)
 
   signal retryRequested()
+  signal openWebRequested(string url, string label)
 
   property string selectedSide: defaultSide
   onDefaultSideChanged: selectedSide = defaultSide
@@ -297,6 +298,15 @@ Item {
                         font.pixelSize: Math.max(8, Style.font.caption - 2)
                         Layout.alignment: Qt.AlignVCenter
                       }
+                      BRefBadge {
+                        visible: Boolean(modelData.brefUrl)
+                        compact: true
+                        themeAccent: root.accent
+                        themeFg: root.fg
+                        themeMuted: root.muted
+                        Layout.alignment: Qt.AlignVCenter
+                        onClicked: root.openWebRequested(String(modelData.brefUrl || ""), String(modelData.fullName || modelData.name || "Basketball-Reference"))
+                      }
                     }
 
                     PlainText { Layout.preferredWidth: Style.space(26); horizontalAlignment: Text.AlignRight; text: String(modelData.min || "0"); color: root.muted; font.family: Style.font.family; font.pixelSize: Math.max(9, Style.font.caption - 1) }
@@ -420,6 +430,15 @@ Item {
                       font.family: Style.font.family
                       font.pixelSize: Math.max(9, Style.font.caption - 1)
                       font.bold: true
+                    }
+                    BRefBadge {
+                      visible: Boolean(modelData.brefUrl)
+                      compact: true
+                      themeAccent: root.accent
+                      themeFg: root.fg
+                      themeMuted: root.muted
+                      Layout.alignment: Qt.AlignVCenter
+                      onClicked: root.openWebRequested(String(modelData.brefUrl || ""), String(modelData.fullName || modelData.name || "Basketball-Reference"))
                     }
                   }
                 }
