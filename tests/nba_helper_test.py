@@ -278,6 +278,9 @@ class NbaHelperTests(unittest.TestCase):
 
         self.assertTrue(snap["ok"])
         self.assertEqual(snap["logosReady"], 30)
+        self.assertEqual(len(snap["verifiedLogos"]), 30)
+        self.assertIn("LAL", snap["verifiedLogos"])
+        self.assertIn("MIA", snap["verifiedLogos"])
         self.assertTrue(os.path.isfile(os.path.join(snap["logoDir"], "LAL.png")))
         self.assertTrue(os.path.isfile(os.path.join(snap["logoDir"], "MIA.png")))
 
@@ -487,6 +490,39 @@ class NbaHelperTests(unittest.TestCase):
         )
         self.assertFalse(nba_helper._is_valid_bounded_png(bomb_png))
         self.assertFalse(nba_helper._is_valid_bounded_png(b"\x89PNG\r\n\x1a\nshort"))
+
+        # Cached logo validation accepts real >100-byte valid PNGs (regression for 32-byte cap bug)
+        # and rejects + prunes oversized IHDR PNGs, >256KiB blobs, and symlinks from verifiedLogos.
+        ldir = nba_helper._logos_dir()
+        os.makedirs(ldir, mode=0o700, exist_ok=True)
+        valid_path = os.path.join(ldir, "LAL.png")
+        bomb_path = os.path.join(ldir, "BOS.png")
+        huge_path = os.path.join(ldir, "MIA.png")
+        sym_target = os.path.join(self._tmp.name, "outside.png")
+        sym_path = os.path.join(ldir, "GSW.png")
+
+        with open(valid_path, "wb") as f:
+            f.write(MINIMAL_PNG)
+        with open(bomb_path, "wb") as f:
+            f.write(bomb_png)
+        with open(huge_path, "wb") as f:
+            f.write(MINIMAL_PNG + b"\x00" * (nba_helper.MAX_LOGO_BYTES + 16))
+        with open(sym_target, "wb") as f:
+            f.write(MINIMAL_PNG)
+        os.symlink(sym_target, sym_path)
+
+        self.assertTrue(nba_helper._is_valid_cached_logo(valid_path))
+        self.assertFalse(nba_helper._is_valid_cached_logo(bomb_path))
+        self.assertFalse(nba_helper._is_valid_cached_logo(huge_path))
+        self.assertFalse(nba_helper._is_valid_cached_logo(sym_path))
+
+        scan_dir, verified = nba_helper._scan_cached_logos(prune_invalid=True)
+        self.assertEqual(scan_dir, ldir)
+        self.assertEqual(verified, ["LAL"])
+        self.assertTrue(os.path.isfile(valid_path))
+        self.assertFalse(os.path.lexists(bomb_path))
+        self.assertFalse(os.path.lexists(huge_path))
+        self.assertFalse(os.path.lexists(sym_path))
 
         # Slow-drip response headers must be interrupted by wall_deadline
         cert, key = _make_self_signed_cert(self._tmp.name)
@@ -964,6 +1000,185 @@ class NbaHelperTests(unittest.TestCase):
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+    def test_extract_record_and_snapshot_standings_backfill(self) -> None:
+        # Prefers type=total / name=overall even if home/road splits appear first.
+        self.assertEqual(
+            nba_helper._extract_record({
+                "records": [
+                    {"name": "Home", "type": "home", "summary": "12-4"},
+                    {"name": "overall", "type": "total", "summary": "20-12"},
+                    {"name": "Road", "type": "road", "summary": "8-8"},
+                ]
+            }),
+            "20-12",
+        )
+        self.assertEqual(
+            nba_helper._extract_record({"record": [{"type": "vsconf", "displayValue": "10-5"}]}),
+            "10-5",
+        )
+        self.assertEqual(nba_helper._extract_record({}), "")
+
+        # build_snapshot backfills upcoming pre-game records from standings while preserving
+        # live scoreboard records and historical post-game records.
+        cert, key = _make_self_signed_cert(self._tmp.name)
+        now = int(__import__("time").time())
+        future_iso = __import__("datetime").datetime.fromtimestamp(
+            now + 86400, tz=__import__("datetime").timezone.utc
+        ).strftime("%Y-%m-%dT%H:%MZ")
+        past_iso = __import__("datetime").datetime.fromtimestamp(
+            now - 86400 * 3, tz=__import__("datetime").timezone.utc
+        ).strftime("%Y-%m-%dT%H:%MZ")
+
+        sb_payload = {
+            "events": [
+                {
+                    "id": "401800050",
+                    "date": future_iso,
+                    "competitions": [{
+                        "id": "401800050",
+                        "date": future_iso,
+                        "status": {"type": {"state": "in", "shortDetail": "Q2 · 6:00"}},
+                        "competitors": [
+                            {"homeAway": "home", "score": "52", "records": [{"type": "total", "summary": "21-10"}], "team": {"abbreviation": "MIA", "shortDisplayName": "Heat"}},
+                            {"homeAway": "away", "score": "48", "records": [{"type": "total", "summary": "19-11"}], "team": {"abbreviation": "DAL", "shortDisplayName": "Mavericks"}},
+                        ],
+                    }],
+                }
+            ]
+        }
+        sched_payload = {
+            "events": [
+                {
+                    "id": "401800051",
+                    "date": future_iso,
+                    "competitions": [{
+                        "id": "401800051",
+                        "date": future_iso,
+                        "status": {"type": {"state": "pre", "shortDetail": "8:00 PM"}},
+                        "competitors": [
+                            {"homeAway": "home", "score": {"value": 0}, "team": {"abbreviation": "OKC", "shortDisplayName": "Thunder"}},
+                            {"homeAway": "away", "score": {"value": 0}, "team": {"abbreviation": "MIA", "shortDisplayName": "Heat"}},
+                        ],
+                    }],
+                },
+                {
+                    "id": "401800040",
+                    "date": past_iso,
+                    "competitions": [{
+                        "id": "401800040",
+                        "date": past_iso,
+                        "status": {"type": {"state": "post", "shortDetail": "Final"}},
+                        "competitors": [
+                            {"homeAway": "home", "winner": True, "score": {"value": 112}, "record": [{"type": "total", "displayValue": "20-10"}], "team": {"abbreviation": "MIA", "shortDisplayName": "Heat"}},
+                            {"homeAway": "away", "winner": False, "score": {"value": 105}, "record": [{"type": "total", "displayValue": "14-16"}], "team": {"abbreviation": "CHI", "shortDisplayName": "Bulls"}},
+                        ],
+                    }],
+                },
+                {
+                    "id": "401800039",
+                    "date": past_iso,
+                    "competitions": [{
+                        "id": "401800039",
+                        "date": past_iso,
+                        "status": {"type": {"state": "post", "shortDetail": "Final"}},
+                        "competitors": [
+                            {"homeAway": "home", "winner": True, "score": {"value": 108}, "team": {"abbreviation": "MIA", "shortDisplayName": "Heat"}},
+                            {"homeAway": "away", "winner": False, "score": {"value": 101}, "team": {"abbreviation": "OKC", "shortDisplayName": "Thunder"}},
+                        ],
+                    }],
+                },
+            ]
+        }
+        standings_payload = {
+            "season": {"displayName": "2026-27"},
+            "children": [
+                {
+                    "name": "Eastern Conference",
+                    "standings": {
+                        "entries": [
+                            {
+                                "team": {"abbreviation": "MIA", "shortDisplayName": "Heat"},
+                                "stats": [{"name": "wins", "value": 20}, {"name": "losses", "value": 10}],
+                            }
+                        ]
+                    },
+                },
+                {
+                    "name": "Western Conference",
+                    "standings": {
+                        "entries": [
+                            {
+                                "team": {"abbreviation": "OKC", "shortDisplayName": "Thunder"},
+                                "stats": [{"name": "wins", "value": 24}, {"name": "losses", "value": 7}],
+                            }
+                        ]
+                    },
+                },
+            ],
+        }
+        empty_nba_sched = gzip.compress(json.dumps({"leagueSchedule": {"gameDates": []}}).encode("utf-8"))
+
+        class RecHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path.endswith("/scoreboard"):
+                    body, enc = json.dumps(sb_payload).encode("utf-8"), None
+                elif self.path.endswith("/teams/14/schedule"):
+                    body, enc = json.dumps(sched_payload).encode("utf-8"), None
+                elif self.path.endswith("/standings"):
+                    body, enc = json.dumps(standings_payload).encode("utf-8"), None
+                elif self.path.endswith("/nba-schedule.json"):
+                    body, enc = empty_nba_sched, "gzip"
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                if enc:
+                    self.send_header("Content-Encoding", enc)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, fmt: str, *args) -> None:
+                pass
+
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(cert, key)
+        client_ctx = ssl.create_default_context(cafile=cert)
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), RecHandler)
+        httpd.socket = server_ctx.wrap_socket(httpd.socket, server_side=True)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        try:
+            snap = nba_helper.build_snapshot(
+                {"teams": ["MIA"], "myServices": ["league_pass"]},
+                force=True,
+                base_url=f"https://127.0.0.1:{port}",
+                nba_schedule_url=f"https://127.0.0.1:{port}/nba-schedule.json",
+                standings_url=f"https://127.0.0.1:{port}/standings",
+                allow_test_host="127.0.0.1",
+                ssl_ctx=client_ctx,
+                fetch_logos=False,
+            )
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        # Upcoming game gets MIA from fresher scoreboard (21-10) and OKC from standings (24-7).
+        self.assertEqual(len(snap["upcomingGames"]), 1)
+        ug = snap["upcomingGames"][0]
+        self.assertEqual(ug["away"]["record"], "21-10")
+        self.assertEqual(ug["home"]["record"], "24-7")
+
+        # Completed games keep their historical records and never backfill missing ones with today's standings.
+        by_id = {g["id"]: g for g in snap["recentGames"]}
+        self.assertEqual(by_id["401800040"]["home"]["record"], "20-10")
+        self.assertEqual(by_id["401800040"]["away"]["record"], "14-16")
+        self.assertEqual(by_id["401800039"]["home"]["record"], "")
+        self.assertEqual(by_id["401800039"]["away"]["record"], "")
 
 
 if __name__ == "__main__":

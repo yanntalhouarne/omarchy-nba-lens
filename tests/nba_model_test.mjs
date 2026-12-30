@@ -138,6 +138,18 @@ assert.equal(demoSt.east.length, 15)
 assert.equal(demoSt.west.length, 15)
 assert.equal(demoSt.east[0].seed, 1)
 
+// 11b. Team record resolution (game -> stats -> standings fallback for pre/in, never standings for post).
+assert.equal(ctx.findStandingsRecord(demoSt, "LAL"), "21-6")
+assert.equal(ctx.findStandingsRecord(demoSt, "SA"), "23-6")
+assert.equal(ctx.findStandingsRecord(demoSt, "INVALID"), "")
+assert.equal(ctx.resolveTeamRecord({ abbr: "LAL", record: "18-9" }, { record: "20-9" }, demoSt, "pre"), "18-9")
+assert.equal(ctx.resolveTeamRecord({ abbr: "LAL", record: "" }, { record: "18-9" }, demoSt, "pre"), "18-9")
+assert.equal(ctx.resolveTeamRecord({ abbr: "LAL", record: "" }, null, demoSt, "pre"), "21-6")
+assert.equal(ctx.resolveTeamRecord({ abbr: "LAL", record: "" }, null, demoSt, "in"), "21-6")
+assert.equal(ctx.resolveTeamRecord({ abbr: "LAL", record: "" }, null, demoSt, "post"), "")
+assert.equal(ctx.resolveTeamRecord({ abbr: "LAL", record: "17-9" }, null, demoSt, "post"), "17-9")
+assert.equal(ctx.resolveTeamRecord({ abbr: "LAL", record: "18-9\n<img src=x>" }, null, demoSt, "pre").length <= 16, true)
+
 // 12. Player short season tag, Last 10 averages computation, and demo player state.
 assert.equal(ctx.shortSeasonTag("2026-27"), "26-27")
 assert.equal(ctx.shortSeasonTag("2025-26"), "25-26")

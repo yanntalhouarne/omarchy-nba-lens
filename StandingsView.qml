@@ -16,6 +16,7 @@ Item {
   property var followedTeams: []
   property string logoDir: ""
   property int logosVersion: 0
+  property var verifiedLogos: ({})
   property string conference: "East" // "East" | "West"
 
   property color fg: "#e8edf6"
@@ -315,6 +316,7 @@ Item {
                         teamCode: String(modelData.abbr || "")
                         logoDir: root.logoDir
                         logosVersion: root.logosVersion
+                        verifiedLogos: root.verifiedLogos
                         compact: true
                         selected: isFollowed
                         Layout.alignment: Qt.AlignVCenter

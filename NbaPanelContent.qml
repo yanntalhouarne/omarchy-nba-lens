@@ -25,6 +25,7 @@ Item {
   property int nowEpochSec: 0
   property string logoDir: ""
   property int logosVersion: 0
+  property var verifiedLogos: ({})
 
   property var liveGames: []
   property var upcomingGames: []
@@ -324,6 +325,19 @@ Item {
       readonly property string homeCode: Model.normalizeTeamCode(modelData && modelData.home && modelData.home.abbr) || String((modelData && modelData.home && modelData.home.abbr) || "HME")
       readonly property bool awayFollowed: popup._isFollowed(awayCode)
       readonly property bool homeFollowed: popup._isFollowed(homeCode)
+      readonly property var statsEntry: (popup.gameStatsById && espnEventId) ? (popup.gameStatsById[espnEventId] || null) : null
+      readonly property string awayRecord: Model.resolveTeamRecord(
+        modelData && modelData.away,
+        statsEntry && statsEntry.away,
+        popup.standingsData,
+        modelData && modelData.state
+      )
+      readonly property string homeRecord: Model.resolveTeamRecord(
+        modelData && modelData.home,
+        statsEntry && statsEntry.home,
+        popup.standingsData,
+        modelData && modelData.state
+      )
 
       // Result badge ("W" / "L") if a followed team finished this game.
       readonly property string followedOutcome: {
@@ -381,22 +395,35 @@ Item {
               width: parent.width
               spacing: Style.space(6)
 
-              // Away team logo + name + score
+              // Away team logo + name (+ record when expanded) + score
               TeamBadge {
                 teamCode: gCard.awayCode
                 logoDir: popup.logoDir
                 logosVersion: popup.logosVersion
+                verifiedLogos: popup.verifiedLogos
                 compact: true
                 selected: gCard.awayFollowed
                 Layout.alignment: Qt.AlignVCenter
               }
-              PlainText {
-                text: String((gCard.modelData && gCard.modelData.away && gCard.modelData.away.name) || gCard.awayCode)
-                color: gCard.awayFollowed ? popup.fg : popup.muted
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                font.bold: gCard.awayFollowed
+              Column {
+                spacing: 0
                 Layout.alignment: Qt.AlignVCenter
+                PlainText {
+                  text: String((gCard.modelData && gCard.modelData.away && gCard.modelData.away.name) || gCard.awayCode)
+                  color: gCard.awayFollowed ? popup.fg : popup.muted
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  font.bold: gCard.awayFollowed
+                }
+                PlainText {
+                  visible: gCard.isExpanded && !popup.spoilerFree && gCard.awayRecord !== ""
+                  text: gCard.awayRecord
+                  color: gCard.awayFollowed
+                    ? Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.72)
+                    : Qt.rgba(popup.muted.r, popup.muted.g, popup.muted.b, 0.88)
+                  font.family: Style.font.family
+                  font.pixelSize: Math.max(8, Style.font.caption - 2)
+                }
               }
               PlainText {
                 visible: (gCard.isLive || gCard.isPost) && !gCard.hideScore
@@ -416,22 +443,35 @@ Item {
                 Layout.alignment: Qt.AlignVCenter
               }
 
-              // Home team logo + name + score
+              // Home team logo + name (+ record when expanded) + score
               TeamBadge {
                 teamCode: gCard.homeCode
                 logoDir: popup.logoDir
                 logosVersion: popup.logosVersion
+                verifiedLogos: popup.verifiedLogos
                 compact: true
                 selected: gCard.homeFollowed
                 Layout.alignment: Qt.AlignVCenter
               }
-              PlainText {
-                text: String((gCard.modelData && gCard.modelData.home && gCard.modelData.home.name) || gCard.homeCode)
-                color: gCard.homeFollowed ? popup.fg : popup.muted
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                font.bold: gCard.homeFollowed
+              Column {
+                spacing: 0
                 Layout.alignment: Qt.AlignVCenter
+                PlainText {
+                  text: String((gCard.modelData && gCard.modelData.home && gCard.modelData.home.name) || gCard.homeCode)
+                  color: gCard.homeFollowed ? popup.fg : popup.muted
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  font.bold: gCard.homeFollowed
+                }
+                PlainText {
+                  visible: gCard.isExpanded && !popup.spoilerFree && gCard.homeRecord !== ""
+                  text: gCard.homeRecord
+                  color: gCard.homeFollowed
+                    ? Qt.rgba(popup.fg.r, popup.fg.g, popup.fg.b, 0.72)
+                    : Qt.rgba(popup.muted.r, popup.muted.g, popup.muted.b, 0.88)
+                  font.family: Style.font.family
+                  font.pixelSize: Math.max(8, Style.font.caption - 2)
+                }
               }
               PlainText {
                 visible: (gCard.isLive || gCard.isPost) && !gCard.hideScore
@@ -842,11 +882,15 @@ Item {
             width: parent.width
             strings: popup.strings
             mode: popup.expandedView === "teams" ? "teams" : "players"
-            statsData: (popup.gameStatsById && gCard.espnEventId) ? (popup.gameStatsById[gCard.espnEventId] || null) : null
+            statsData: gCard.statsEntry
+            awayRecord: gCard.awayRecord
+            homeRecord: gCard.homeRecord
+            hideRecords: popup.spoilerFree
             loading: popup.loadingStatsId === gCard.espnEventId
             errorText: popup.statsError
             logoDir: popup.logoDir
             logosVersion: popup.logosVersion
+            verifiedLogos: popup.verifiedLogos
             defaultSide: (gCard.homeFollowed && !gCard.awayFollowed) ? "home" : "away"
             fg: popup.fg
             muted: popup.muted
@@ -1191,6 +1235,7 @@ Item {
                   teamCode: modelData.code
                   logoDir: popup.logoDir
                   logosVersion: popup.logosVersion
+                  verifiedLogos: popup.verifiedLogos
                   compact: true
                   selected: picked
                   Layout.alignment: Qt.AlignVCenter
@@ -1245,6 +1290,7 @@ Item {
               teamCode: modelData
               logoDir: popup.logoDir
               logosVersion: popup.logosVersion
+              verifiedLogos: popup.verifiedLogos
               compact: true
               selected: true
               MouseArea {
@@ -1593,6 +1639,7 @@ Item {
       followedTeams: popup.followedTeams
       logoDir: popup.logoDir
       logosVersion: popup.logosVersion
+      verifiedLogos: popup.verifiedLogos
       conference: popup.standingsConf
       fg: popup.fg
       muted: popup.muted
@@ -1626,6 +1673,7 @@ Item {
       topPlayersExpanded: popup.topPlayersExpanded
       logoDir: popup.logoDir
       logosVersion: popup.logosVersion
+      verifiedLogos: popup.verifiedLogos
       fg: popup.fg
       muted: popup.muted
       accent: popup.accent
@@ -1654,6 +1702,7 @@ Item {
       errorText: popup.playerError
       logoDir: popup.logoDir
       logosVersion: popup.logosVersion
+      verifiedLogos: popup.verifiedLogos
       fg: popup.fg
       muted: popup.muted
       accent: popup.accent

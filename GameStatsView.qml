@@ -15,7 +15,11 @@ Item {
   property string errorText: ""
   property string logoDir: ""
   property int logosVersion: 0
+  property var verifiedLogos: ({})
   property string defaultSide: "away" // "away" | "home"
+  property string awayRecord: ""
+  property string homeRecord: ""
+  property bool hideRecords: false
 
   property color fg: "#e8edf6"
   property color muted: "#7c89a1"
@@ -33,6 +37,8 @@ Item {
 
   readonly property var awaySide: (statsData && statsData.away) ? statsData.away : null
   readonly property var homeSide: (statsData && statsData.home) ? statsData.home : null
+  readonly property string awayRecordText: hideRecords ? "" : Model.resolveTeamRecord(awaySide, { record: awayRecord }, null, statsData && statsData.state)
+  readonly property string homeRecordText: hideRecords ? "" : Model.resolveTeamRecord(homeSide, { record: homeRecord }, null, statsData && statsData.state)
   readonly property var activeSide: selectedSide === "home" ? homeSide : awaySide
   readonly property bool hasBoxscore: Boolean(statsData && statsData.hasBoxscore)
   readonly property var activePlayers: activeSide ? Model.toArray(activeSide.players) : []
@@ -146,6 +152,7 @@ Item {
               readonly property bool active: root.selectedSide === modelData.side
               readonly property string code: String((modelData.data && modelData.data.abbr) || "")
               readonly property string tname: String((modelData.data && modelData.data.name) || code)
+              readonly property string recVal: modelData.side === "home" ? root.homeRecordText : root.awayRecordText
               readonly property int scoreVal: Number((modelData.data && modelData.data.score) || 0)
 
               Layout.fillWidth: true
@@ -168,13 +175,14 @@ Item {
                   teamCode: code
                   logoDir: root.logoDir
                   logosVersion: root.logosVersion
+                  verifiedLogos: root.verifiedLogos
                   compact: true
                   selected: active
                   Layout.alignment: Qt.AlignVCenter
                 }
                 PlainText {
-                  Layout.fillWidth: true
                   elide: Text.ElideRight
+                  Layout.maximumWidth: Style.space(130)
                   text: tname
                   color: active ? root.fg : root.muted
                   font.family: Style.font.family
@@ -182,6 +190,17 @@ Item {
                   font.bold: active
                   Layout.alignment: Qt.AlignVCenter
                 }
+                PlainText {
+                  visible: recVal !== ""
+                  text: "(" + recVal + ")"
+                  color: active
+                    ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.70)
+                    : Qt.rgba(root.muted.r, root.muted.g, root.muted.b, 0.85)
+                  font.family: Style.font.family
+                  font.pixelSize: Math.max(8, Style.font.caption - 2)
+                  Layout.alignment: Qt.AlignVCenter
+                }
+                Item { Layout.fillWidth: true }
                 PlainText {
                   text: String(scoreVal)
                   color: active ? root.accent : root.muted
@@ -350,10 +369,15 @@ Item {
           spacing: Style.space(6)
 
           Repeater {
-            model: [root.awaySide, root.homeSide]
+            model: [
+              { data: root.awaySide, record: root.awayRecordText },
+              { data: root.homeSide, record: root.homeRecordText }
+            ]
             delegate: Rectangle {
               required property var modelData
-              readonly property var leaders: modelData ? Model.toArray(modelData.leaders) : []
+              readonly property var sideData: modelData.data
+              readonly property string recVal: String(modelData.record || "")
+              readonly property var leaders: sideData ? Model.toArray(sideData.leaders) : []
               Layout.fillWidth: true
               Layout.preferredWidth: 1
               implicitHeight: ldrCol.implicitHeight + Style.space(12)
@@ -374,22 +398,32 @@ Item {
                   width: parent.width
                   spacing: Style.space(5)
                   TeamBadge {
-                    teamCode: String((modelData && modelData.abbr) || "")
+                    teamCode: String((sideData && sideData.abbr) || "")
                     logoDir: root.logoDir
                     logosVersion: root.logosVersion
+                    verifiedLogos: root.verifiedLogos
                     compact: true
                     Layout.alignment: Qt.AlignVCenter
                   }
                   PlainText {
-                    Layout.fillWidth: true
                     elide: Text.ElideRight
-                    text: String((modelData && modelData.name) || "")
+                    Layout.maximumWidth: Style.space(120)
+                    text: String((sideData && sideData.name) || "")
                     color: root.fg
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     font.bold: true
                     Layout.alignment: Qt.AlignVCenter
                   }
+                  PlainText {
+                    visible: recVal !== ""
+                    text: "(" + recVal + ")"
+                    color: root.muted
+                    font.family: Style.font.family
+                    font.pixelSize: Math.max(8, Style.font.caption - 2)
+                    Layout.alignment: Qt.AlignVCenter
+                  }
+                  Item { Layout.fillWidth: true }
                   PlainText {
                     text: root._t("stats.leaders")
                     color: root.muted
@@ -529,6 +563,7 @@ Item {
                   teamCode: String((modelData && modelData.abbr) || "")
                   logoDir: root.logoDir
                   logosVersion: root.logosVersion
+                  verifiedLogos: root.verifiedLogos
                   compact: true
                   Layout.alignment: Qt.AlignVCenter
                 }
@@ -580,6 +615,7 @@ Item {
           teamCode: String((root.awaySide && root.awaySide.abbr) || "")
           logoDir: root.logoDir
           logosVersion: root.logosVersion
+          verifiedLogos: root.verifiedLogos
           compact: true
           Layout.alignment: Qt.AlignVCenter
         }
@@ -589,6 +625,14 @@ Item {
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           font.bold: true
+          Layout.alignment: Qt.AlignVCenter
+        }
+        PlainText {
+          visible: root.awayRecordText !== ""
+          text: "(" + root.awayRecordText + ")"
+          color: root.muted
+          font.family: Style.font.family
+          font.pixelSize: Math.max(8, Style.font.caption - 2)
           Layout.alignment: Qt.AlignVCenter
         }
         Item { Layout.fillWidth: true }
@@ -609,10 +653,19 @@ Item {
           font.bold: true
           Layout.alignment: Qt.AlignVCenter
         }
+        PlainText {
+          visible: root.homeRecordText !== ""
+          text: "(" + root.homeRecordText + ")"
+          color: root.muted
+          font.family: Style.font.family
+          font.pixelSize: Math.max(8, Style.font.caption - 2)
+          Layout.alignment: Qt.AlignVCenter
+        }
         TeamBadge {
           teamCode: String((root.homeSide && root.homeSide.abbr) || "")
           logoDir: root.logoDir
           logosVersion: root.logosVersion
+          verifiedLogos: root.verifiedLogos
           compact: true
           Layout.alignment: Qt.AlignVCenter
         }

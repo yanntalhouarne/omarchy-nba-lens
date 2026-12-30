@@ -29,6 +29,7 @@ BarWidget {
   property int nowEpochSec: 0
   property string logoDir: ""
   property int logosVersion: 0
+  property var verifiedLogos: ({})
   property var liveGames: []
   property var upcomingGames: []
   property var recentGames: []
@@ -132,13 +133,33 @@ BarWidget {
     _persistPatch({ spoilerFree: next })
   }
 
+  function _applyVerifiedLogos(list, bump) {
+    if (!Array.isArray(list)) return 0
+    var map = ({})
+    var count = 0
+    for (var i = 0; i < list.length; i++) {
+      var code = Model.normalizeTeamCode(list[i])
+      if (code && !map[code]) {
+        map[code] = true
+        count++
+      }
+    }
+    root.verifiedLogos = map
+    if (count > 0) {
+      if (bump || root.logosVersion === 0) root.logosVersion = root.logosVersion + 1
+    } else {
+      root.logosVersion = 0
+    }
+    return count
+  }
+
   function _applySnapshot(d) {
     root.configured = Boolean(d.configured)
     if (Array.isArray(d.teams)) root.followedTeams = d.teams
     if (Array.isArray(d.myServices)) root.myServices = d.myServices
     if (d.nowEpochSec) root.nowEpochSec = Number(d.nowEpochSec) || 0
     if (d.logoDir) root.logoDir = String(d.logoDir)
-    if (Number(d.logosReady) > 0 && root.logosVersion === 0) root.logosVersion = 1
+    if (Array.isArray(d.verifiedLogos)) root._applyVerifiedLogos(d.verifiedLogos, false)
     root.liveGames = d.liveGames || []
     root.upcomingGames = d.upcomingGames || []
     root.recentGames = d.recentGames || []
@@ -545,8 +566,9 @@ BarWidget {
             if (Array.isArray(d.topPlayers) && d.topPlayers.length > 0) root.topPlayers = d.topPlayers
             if (d.topPlayersSource) root.topPlayersSource = String(d.topPlayersSource)
             if (d.logoDir) root.logoDir = String(d.logoDir)
-            var readyCount = Number(d.logosReady) || 0
-            if (readyCount > 0 && root.logosVersion === 0) root.logosVersion = 1
+            var readyCount = Array.isArray(d.verifiedLogos)
+              ? root._applyVerifiedLogos(d.verifiedLogos, false)
+              : (Number(d.logosReady) || 0)
             if (readyCount < 30) root.ensureLogos()
             if (root.configured) root.refreshSnapshot(false)
           }
@@ -571,7 +593,7 @@ BarWidget {
           var d = JSON.parse(raw)
           if (d && d.ok) {
             if (d.logoDir) root.logoDir = String(d.logoDir)
-            if (Number(d.logosReady) > 0) root.logosVersion = root.logosVersion + 1
+            if (Array.isArray(d.verifiedLogos)) root._applyVerifiedLogos(d.verifiedLogos, true)
           }
         } catch (e) {}
       }
@@ -947,6 +969,7 @@ BarWidget {
       nowEpochSec: root.effectiveNowEpoch
       logoDir: root.logoDir
       logosVersion: root.logosVersion
+      verifiedLogos: root.verifiedLogos
       liveGames: root.effectiveLive
       upcomingGames: root.effectiveUpcoming
       recentGames: root.effectiveRecent

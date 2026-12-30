@@ -715,6 +715,38 @@ function teamStatWinner(awayNum, homeNum, lowerBetter) {
   return a > h ? "away" : "home"
 }
 
+function findStandingsRecord(standingsData, teamCode) {
+  if (!standingsData) return ""
+  var code = normalizeTeamCode(teamCode)
+  if (!code) return ""
+  var groups = [toArray(standingsData.east), toArray(standingsData.west)]
+  for (var g = 0; g < groups.length; g++) {
+    var list = groups[g]
+    for (var i = 0; i < list.length; i++) {
+      var row = list[i]
+      if (!row) continue
+      if (normalizeTeamCode(row.abbr) === code && row.w !== undefined && row.l !== undefined) {
+        return String(Math.max(0, Number(row.w) || 0)) + "-" + String(Math.max(0, Number(row.l) || 0))
+      }
+    }
+  }
+  return ""
+}
+
+function resolveTeamRecord(gameSide, statsSide, standingsData, gameState) {
+  var rec = truncateText((gameSide && gameSide.record) || "", 16)
+  if (rec) return rec
+  rec = truncateText((statsSide && statsSide.record) || "", 16)
+  if (rec) return rec
+  var st = String(gameState || "pre").toLowerCase()
+  if (st !== "post") {
+    var abbr = (gameSide && gameSide.abbr) || (statsSide && statsSide.abbr) || ""
+    rec = findStandingsRecord(standingsData, abbr)
+    if (rec) return rec
+  }
+  return ""
+}
+
 function teamStatShare(awayNum, homeNum) {
   var a = Math.max(0, Number(awayNum) || 0)
   var h = Math.max(0, Number(homeNum) || 0)

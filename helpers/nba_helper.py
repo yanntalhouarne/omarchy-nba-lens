@@ -213,7 +213,13 @@ def _logos_dir() -> str:
     return os.path.join(_cache_dir(), "logos")
 
 
-def _open_private_read(path: str, max_bytes: int) -> bytes | None:
+def _open_private_read(
+    path: str,
+    max_bytes: int,
+    *,
+    min_bytes: int = 0,
+    read_limit: int | None = None,
+) -> bytes | None:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
@@ -225,11 +231,12 @@ def _open_private_read(path: str, max_bytes: int) -> bytes | None:
             return None
         if st.st_uid != os.getuid():
             return None
-        if st.st_size > max_bytes:
+        if st.st_size < min_bytes or st.st_size > max_bytes:
             return None
+        to_read = max_bytes if read_limit is None else max(0, min(max_bytes, int(read_limit)))
         with os.fdopen(fd, "rb") as f:
             fd = -1
-            return f.read(max_bytes + 1)[:max_bytes]
+            return f.read(to_read)
     finally:
         if fd >= 0:
             try:
@@ -658,23 +665,28 @@ def _is_valid_bounded_png(raw: bytes) -> bool:
 
 
 def _is_valid_cached_logo(path: str) -> bool:
-    try:
-        st = os.lstat(path)
-        if not (stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and 100 < st.st_size <= MAX_LOGO_BYTES):
-            return False
-    except OSError:
-        return False
-    head = _open_private_read(path, 32)
+    head = _open_private_read(path, MAX_LOGO_BYTES, min_bytes=101, read_limit=32)
     return bool(head and _is_valid_bounded_png(head))
 
 
-def _count_cached_logos() -> tuple[str, int]:
+def _scan_cached_logos(*, prune_invalid: bool = True) -> tuple[str, list[str]]:
     ldir = _logos_dir()
-    ready = 0
-    for code in TEAM_ESPN_IDS:
-        if _is_valid_cached_logo(os.path.join(ldir, f"{code}.png")):
-            ready += 1
-    return ldir, ready
+    verified: list[str] = []
+    for code in sorted(TEAM_ESPN_IDS):
+        path = os.path.join(ldir, f"{code}.png")
+        if _is_valid_cached_logo(path):
+            verified.append(code)
+        elif prune_invalid and os.path.lexists(path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    return ldir, verified
+
+
+def _count_cached_logos() -> tuple[str, int]:
+    ldir, verified = _scan_cached_logos(prune_invalid=True)
+    return ldir, len(verified)
 
 
 def ensure_team_logos(
@@ -696,9 +708,15 @@ def ensure_team_logos(
             unique_codes.append(c)
 
     for c in unique_codes:
-        if _is_valid_cached_logo(os.path.join(ldir, f"{c}.png")):
+        path = os.path.join(ldir, f"{c}.png")
+        if _is_valid_cached_logo(path):
             ready += 1
             continue
+        if os.path.lexists(path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
         missing.append(c)
 
     if not missing:
@@ -770,11 +788,22 @@ def _extract_score(comp_entry: dict[str, Any]) -> int:
 
 def _extract_record(comp_entry: dict[str, Any]) -> str:
     recs = comp_entry.get("records") or comp_entry.get("record") or []
-    if isinstance(recs, list) and recs:
-        first = recs[0]
-        if isinstance(first, dict):
-            return _trunc(first.get("summary") or first.get("displayValue") or "", 16)
-    return ""
+    if not isinstance(recs, list) or not recs:
+        return ""
+    fallback = ""
+    for item in recs:
+        if not isinstance(item, dict):
+            continue
+        val = _trunc(item.get("summary") or item.get("displayValue") or "", 16)
+        if not val:
+            continue
+        rtype = str(item.get("type") or "").strip().lower()
+        rname = str(item.get("name") or "").strip().lower()
+        if rtype == "total" or rname == "overall":
+            return val
+        if not fallback:
+            fallback = val
+    return fallback
 
 
 def _extract_broadcasts(comp: dict[str, Any]) -> list[dict[str, str]]:
@@ -955,6 +984,7 @@ def build_snapshot(
     force: bool = False,
     base_url: str = ESPN_BASE,
     nba_schedule_url: str | None = None,
+    standings_url: str | None = None,
     logo_base_url: str | None = None,
     allow_test_host: str | None = None,
     ssl_ctx: ssl.SSLContext | None = None,
@@ -1032,16 +1062,76 @@ def build_snapshot(
     recent_slice = recent_games[:16]
     league_slice = league_games[:20]
 
+    # Collect current W-L records from today's scoreboard, then backfill any
+    # missing pre/live game records (e.g. future games from team schedules)
+    # via cached conference standings.
+    team_records: dict[str, str] = {}
+    for g in league_games:
+        for side_key in ("away", "home"):
+            side_obj = g.get(side_key) or {}
+            abbr = _norm_code(side_obj.get("abbr"))
+            rec = str(side_obj.get("record") or "").strip()
+            if abbr and rec:
+                team_records[abbr] = rec
+
+    def _missing_current_record() -> bool:
+        for g in (*live_slice, *upcoming_slice, *league_slice):
+            if g.get("state") not in ("pre", "in"):
+                continue
+            for side_key in ("away", "home"):
+                side_obj = g.get(side_key) or {}
+                if not str(side_obj.get("record") or "").strip():
+                    abbr = _norm_code(side_obj.get("abbr"))
+                    if abbr and abbr not in team_records:
+                        return True
+        return False
+
+    if _missing_current_record() and (standings_url is not None or allow_test_host is None):
+        try:
+            st_data = fetch_standings(
+                force=force,
+                standings_url=standings_url or ESPN_STANDINGS_URL,
+                allow_test_host=allow_test_host,
+                ssl_ctx=ssl_ctx,
+            )
+            for conf_key in ("east", "west"):
+                for row in st_data.get(conf_key) or []:
+                    if not isinstance(row, dict):
+                        continue
+                    abbr = _norm_code(row.get("abbr"))
+                    if abbr and abbr not in team_records and "w" in row and "l" in row:
+                        w = max(0, int(row.get("w") or 0))
+                        l = max(0, int(row.get("l") or 0))
+                        team_records[abbr] = f"{w}-{l}"
+        except Exception:
+            pass
+
+    if team_records:
+        for g in (*live_slice, *upcoming_slice, *league_slice):
+            if g.get("state") not in ("pre", "in"):
+                continue
+            for side_key in ("away", "home"):
+                side_obj = g.get(side_key)
+                if not isinstance(side_obj, dict):
+                    continue
+                if not str(side_obj.get("record") or "").strip():
+                    abbr = _norm_code(side_obj.get("abbr"))
+                    if abbr and abbr in team_records:
+                        side_obj["record"] = team_records[abbr]
+
     # Cache all 30 team logos lazily on first snapshot (takes ~0.3s once, then 0ms forever).
     logo_dir = _logos_dir()
-    logos_ready = 0
+    verified_logos: list[str] = []
     if fetch_logos:
-        logo_dir, logos_ready = ensure_team_logos(
+        logo_dir, _ = ensure_team_logos(
             list(TEAM_ESPN_IDS.keys()),
             logo_base_url=logo_base_url,
             allow_test_host=allow_test_host,
             ssl_ctx=ssl_ctx,
         )
+        logo_dir, verified_logos = _scan_cached_logos(prune_invalid=True)
+    else:
+        logo_dir, verified_logos = _scan_cached_logos(prune_invalid=True)
 
     return {
         "ok": True,
@@ -1050,7 +1140,8 @@ def build_snapshot(
         "myServices": my_services,
         "nowEpochSec": now_epoch,
         "logoDir": logo_dir,
-        "logosReady": logos_ready,
+        "logosReady": len(verified_logos),
+        "verifiedLogos": verified_logos,
         "liveGames": live_slice,
         "upcomingGames": upcoming_slice,
         "recentGames": recent_slice,
@@ -1099,10 +1190,7 @@ def parse_game_summary(event_id: str, raw: dict[str, Any], bref_index: dict[str,
                 dv = _trunc(ls.get("displayValue") or ls.get("value") or "", 6)
                 if dv:
                     lscores.append(dv)
-        rec = ""
-        recs = c.get("record") or c.get("records") or []
-        if isinstance(recs, list) and recs and isinstance(recs[0], dict):
-            rec = _trunc(recs[0].get("summary") or recs[0].get("displayValue") or "", 16)
+        rec = _extract_record(c)
         return {
             "abbr": abbr,
             "name": name,
@@ -2476,7 +2564,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "status":
             cfg = load_config()
-            ldir, ready = _count_cached_logos()
+            ldir, verified_logos = _scan_cached_logos(prune_invalid=True)
             cached_top = load_cached_top_players(max_age_sec=None)
             print(json.dumps({
                 "ok": True,
@@ -2484,7 +2572,8 @@ def main(argv: list[str] | None = None) -> int:
                 "teams": cfg["teams"],
                 "myServices": cfg["myServices"],
                 "logoDir": ldir,
-                "logosReady": ready,
+                "logosReady": len(verified_logos),
+                "verifiedLogos": verified_logos,
                 "recentPlayers": load_recent_players(),
                 "topPlayers": (cached_top.get("players") if cached_top else []),
                 "topPlayersSource": (cached_top.get("source") if cached_top else ""),
@@ -2492,8 +2581,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "ensure-logos":
-            ldir, ready = ensure_team_logos(list(TEAM_ESPN_IDS.keys()))
-            print(json.dumps({"ok": True, "logoDir": ldir, "logosReady": ready}))
+            ensure_team_logos(list(TEAM_ESPN_IDS.keys()))
+            ldir, verified_logos = _scan_cached_logos(prune_invalid=True)
+            print(json.dumps({
+                "ok": True,
+                "logoDir": ldir,
+                "logosReady": len(verified_logos),
+                "verifiedLogos": verified_logos,
+            }))
             return 0
 
         if args.cmd == "save-config":

@@ -9,6 +9,7 @@ Item {
   property string teamCode: ""
   property string logoDir: ""
   property int logosVersion: 0
+  property var verifiedLogos: null
   property bool compact: false
   property bool selected: false
   property color fallbackBg: "#334155"
@@ -17,8 +18,11 @@ Item {
   readonly property string displayCode: (teamObj && teamObj.code) || String(teamCode || "NBA").toUpperCase()
   readonly property color teamBg: (teamObj && teamObj.color) ? teamObj.color : fallbackBg
   readonly property color teamAccent: (teamObj && teamObj.alt) ? teamObj.alt : "#ffffff"
+  readonly property bool isVerifiedLogo: Boolean(
+    teamObj && teamObj.code && verifiedLogos && verifiedLogos[teamObj.code] === true
+  )
   readonly property string resolvedLogoUrl: {
-    if (!logoDir || !teamObj || !teamObj.code || logosVersion <= 0) return ""
+    if (!logoDir || !isVerifiedLogo || logosVersion <= 0) return ""
     var cleanDir = String(logoDir).replace(/\/+$/, "")
     return "file://" + cleanDir + "/" + teamObj.code + ".png"
   }

@@ -20,6 +20,7 @@ Item {
 
   property string logoDir: ""
   property int logosVersion: 0
+  property var verifiedLogos: ({})
 
   property color fg: "#e8edf6"
   property color muted: "#7c89a1"
@@ -159,6 +160,7 @@ Item {
             teamCode: String(root.pl.team || "NBA")
             logoDir: root.logoDir
             logosVersion: root.logosVersion
+            verifiedLogos: root.verifiedLogos
             compact: false
             Layout.alignment: Qt.AlignVCenter
           }
